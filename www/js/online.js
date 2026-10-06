@@ -738,10 +738,16 @@
         }
       });
   }
+  function renderRoomEntryControls() {
+    var hasCurrentRoom = !!currentRoomId;
+    $('online-room-entry').classList.toggle('hidden', hasCurrentRoom);
+    $('online-room-entry-note').classList.toggle('hidden', !hasCurrentRoom);
+  }
   function renderRoom() {
     var room = currentRoom;
     scheduleMultiSeatGraceExpiry(room);
     var card = $('online-room-card');
+    renderRoomEntryControls();
     card.classList.toggle('hidden', !room);
     if (!room) { $('online-chess-resume').classList.add('hidden'); renderMatch(); return; }
     if (room.status === 'completed' || room.status === 'cancelled' || (room.matchState && room.matchState.state && room.matchState.state.phase === 'over')) setRoomConnectionState('ended');
@@ -1339,6 +1345,7 @@
       currentRoomId = restorableRoom.id;
       roomRestoreRoomId = restorableRoom.id;
       currentRoom = null;
+      renderRoomEntryControls();
       sessionStorage.setItem('crossfour.online.room', currentRoomId);
       subscribeRoom();
       // First restore after sign-in is a connect, not a reconnect: using
@@ -1356,6 +1363,7 @@
   }
   function restoreActiveRoom() {
     if (!client || !currentUser || recoveryMode) return Promise.resolve(null);
+    renderRoomEntryControls();
     var userId = currentUser.id;
     var roomId = currentRoomId;
     if (roomRestorePromise && roomRestoreUserId === userId && roomRestoreRoomId === roomId) return roomRestorePromise;
@@ -1592,6 +1600,7 @@
     }
     currentRoomId = result.room_id;
     currentRoom = null;
+    renderRoomEntryControls();
     sessionStorage.setItem('crossfour.online.room', currentRoomId);
     setRoomConnectionState('connecting');
     announce(result.championship ? 'Championship match room opened. Both players are pre-seated and ready.' : result.status === 'waiting' ? 'Room ready. Share the code to invite another player.' : 'Joined the waiting room.');
