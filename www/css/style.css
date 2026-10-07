@@ -1311,6 +1311,7 @@ body.light .theme-card, body.light .theme-preview-card { border-color: rgba(77,1
 .online-history-outcome[data-outcome="live"] { color: #9ad9ff; background: rgba(105,205,255,.1); }
 .online-history-load-more { display: block; width: 100%; margin-top: 10px; }
 .online-history-more-status { margin: 8px 0 0; color: var(--muted); font-size: 10px; text-align: center; }
+.online-history-list .online-history-players { color: var(--ink); font-size: 11px; font-weight: 650; line-height: 1.45; overflow-wrap: anywhere; }
 .online-mode-note { margin: 6px 1px 10px; font-size: 11px !important; }
 .online-stake-note { margin: 0 1px 10px; color: var(--muted); font-size: 11px !important; line-height: 1.45; }
 .online-championship-card { margin: 12px 0; padding: 12px; border: 1px solid rgba(244,183,64,.28); border-radius: 13px; background: linear-gradient(135deg, rgba(244,183,64,.07), rgba(255,255,255,.018)); }

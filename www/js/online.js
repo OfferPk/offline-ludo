@@ -58,6 +58,7 @@
   var historyLoadingMore = false;
   var historyRefreshPending = false;
   var historyRequestSequence = 0;
+  var historyOpponentLabels = Object.create(null);
   var client = null;
   var onlineStakesEnabled = false;
   var onlineChampionshipsEnabled = false;
@@ -397,6 +398,7 @@
     historyHasMore = false;
     historyLoadingMore = false;
     historyRefreshPending = false;
+    historyOpponentLabels = Object.create(null);
     var historyList = $('online-history-list');
     if (historyList) historyList.replaceChildren();
     var historyEmpty = $('online-history-empty');
@@ -650,6 +652,58 @@
     var date = new Date(value);
     return Number.isNaN(date.getTime()) ? '' : date.toLocaleString();
   }
+  function historyProfileLabel(profile, seat) {
+    var displayName = String(profile && profile.display_name || '').trim();
+    var handle = String(profile && profile.handle || '').trim();
+    if (displayName && handle) return displayName + ' (@' + handle + ')';
+    if (displayName) return displayName;
+    if (handle) return '@' + handle;
+    return 'Player (seat ' + (Number(seat) + 1) + ')';
+  }
+  function historyOpponentLabel(match, userId, members, profiles) {
+    var matchMembers = (members || []).filter(function (member) {
+      return member.room_id === match.room_id && member.user_id !== userId;
+    }).sort(function (a, b) { return Number(a.seat) - Number(b.seat); });
+    if (!matchMembers.length) return 'Opponent details unavailable';
+    var profileById = Object.create(null);
+    (profiles || []).forEach(function (profile) { profileById[profile.id] = profile; });
+    var names = matchMembers.map(function (member) {
+      return historyProfileLabel(profileById[member.user_id], member.seat);
+    });
+    return names.length === 1 ? 'vs ' + names[0] : 'With ' + names.join(' · ');
+  }
+  function loadHistoryOpponents(matches, userId) {
+    var roomIds = [];
+    (matches || []).forEach(function (match) {
+      if (match.room_id && roomIds.indexOf(match.room_id) === -1) roomIds.push(match.room_id);
+    });
+    if (!roomIds.length) return Promise.resolve({ members: [], profiles: [] });
+    return client.from('room_members').select('room_id,user_id,seat').in('room_id', roomIds)
+      .then(function (result) {
+        if (result.error) throw result.error;
+        var members = result.data || [];
+        var profileIds = [];
+        members.forEach(function (member) {
+          if (member.user_id && member.user_id !== userId && profileIds.indexOf(member.user_id) === -1) profileIds.push(member.user_id);
+        });
+        if (!profileIds.length) return { members: members, profiles: [] };
+        return client.from('profiles').select('id,display_name,handle').in('id', profileIds)
+          .then(function (profileResult) {
+            return { members: members, profiles: profileResult.error ? [] : (profileResult.data || []) };
+          })
+          .catch(function () { return { members: members, profiles: [] }; });
+      })
+      .catch(function () { return { members: [], profiles: [] }; });
+  }
+  function rememberHistoryOpponents(matches, userId) {
+    return loadHistoryOpponents(matches, userId).then(function (players) {
+      if (!currentUser || currentUser.id !== userId) return;
+      (matches || []).forEach(function (match) {
+        if (match.room_id) historyOpponentLabels[match.room_id] = historyOpponentLabel(match, userId, players.members, players.profiles);
+      });
+      renderHistoryRows();
+    });
+  }
   function renderHistoryRows() {
     var list = $('online-history-list');
     list.replaceChildren();
@@ -662,6 +716,9 @@
       outcomeLabel.className = 'online-history-outcome';
       outcomeLabel.dataset.outcome = outcome.tone;
       outcomeLabel.textContent = outcome.label;
+      var opponents = document.createElement('small');
+      opponents.className = 'online-history-players';
+      opponents.textContent = (match.room_id && historyOpponentLabels[match.room_id]) || 'Opponent details unavailable';
       var detail = document.createElement('small');
       var dates = [];
       var startedAt = historyDate(match.started_at);
@@ -669,7 +726,7 @@
       if (startedAt) dates.push('Started ' + startedAt);
       if (finishedAt) dates.push('Finished ' + finishedAt);
       detail.textContent = dates.join(' · ') || 'Date unavailable';
-      item.append(title, outcomeLabel, detail);
+      item.append(title, outcomeLabel, opponents, detail);
       list.appendChild(item);
     });
     $('online-history-empty').classList.toggle('hidden', historyRows.length > 0);
@@ -695,7 +752,7 @@
     var requestedSequence = ++historyRequestSequence;
     var requestedCount = Math.max(HISTORY_PAGE_SIZE, historyRows.length);
     return client.from('match_history')
-      .select('id,mode,status,winner_id,started_at,finished_at')
+      .select('id,room_id,mode,status,winner_id,started_at,finished_at')
       .order('started_at', { ascending: false })
       .range(0, requestedCount)
       .then(function (result) {
@@ -705,6 +762,7 @@
         historyRows = data.slice(0, requestedCount);
         historyHasMore = data.length > requestedCount;
         renderHistoryRows();
+        return rememberHistoryOpponents(historyRows, requestedUserId);
       }).catch(function () {
         if (requestedSequence !== historyRequestSequence || !currentUser || currentUser.id !== requestedUserId) return;
         announce('Match history could not be refreshed. Try again when your connection is stable.', true);
@@ -718,7 +776,7 @@
     historyLoadingMore = true;
     renderHistoryRows();
     return client.from('match_history')
-      .select('id,mode,status,winner_id,started_at,finished_at')
+      .select('id,room_id,mode,status,winner_id,started_at,finished_at')
       .order('started_at', { ascending: false })
       .range(offset, offset + HISTORY_PAGE_SIZE)
       .then(function (result) {
@@ -735,6 +793,7 @@
         });
         historyHasMore = page.length > HISTORY_PAGE_SIZE;
         renderHistoryRows();
+        return rememberHistoryOpponents(page.slice(0, HISTORY_PAGE_SIZE), requestedUserId);
       }).catch(function () {
         if (requestedSequence !== historyRequestSequence || !currentUser || currentUser.id !== requestedUserId) return;
         announce('Older match history could not be loaded. Try again when your connection is stable.', true);
