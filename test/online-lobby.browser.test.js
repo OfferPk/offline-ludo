@@ -457,6 +457,26 @@ async function captureRoomPreview(page) {
                   state.dropChessResponseAfterCommit = false;
                   return Promise.resolve({ data: null, error: { message: 'The response was lost after the server applied the move' } });
                 }
+              } else if (name === 'claim_ludo_chess_draw_by_move') {
+                const match = state.tables.ludo_chess_matches.find(row => row.room_id === args.p_room_id);
+                if (Number(args.p_expected_version) !== Number(match.version)) {
+                  return Promise.resolve({ data: null, error: { message: 'Match state is stale; refresh and try again', code: '40001' } });
+                }
+                const result = window.LudoChess.claimableDrawByMove(match.state, { from: args.p_from, to: args.p_to, promotion: args.p_promotion });
+                if (!result) return Promise.resolve({ data: null, error: { message: 'That move does not create a claimable draw', code: '22023' } });
+                const nextState = Object.assign({}, match.state, {
+                  phase: 'over', result, winner: null,
+                  draw_claim: { basis: result, intended_move: { from: args.p_from, to: args.p_to, promotion: args.p_promotion } }
+                });
+                match.version++;
+                match.state = nextState;
+                match.draw_offer = null;
+                const room = state.tables.rooms.find(row => row.id === args.p_room_id);
+                if (room) room.status = 'completed';
+                const history = state.tables.match_history.find(row => row.room_id === args.p_room_id);
+                if (history) Object.assign(history, { status: 'completed', winner_id: null, result: { version: match.version, state: nextState } });
+                data = { room_id: args.p_room_id, action_id: args.p_action_id, duplicate: false, version: match.version, state: nextState, draw_offer: null };
+                state.emit('ludo_chess_matches', { event: 'UPDATE', new: match });
               } else if (name === 'offer_ludo_chess_draw' || name === 'respond_ludo_chess_draw') {
                 const match = state.tables.ludo_chess_matches.find(row => row.room_id === args.p_room_id);
                 const room = state.tables.rooms.find(row => row.id === args.p_room_id);
@@ -1275,6 +1295,81 @@ async function captureRoomPreview(page) {
     assert.equal(agreedDraw.history.result.state.result, 'draw_agreement', 'history stores the same agreed-draw state');
     assert.equal(await page.$eval('#online-chess-result', el => el.textContent.includes('Draw · by agreement')), true, 'the final result is explained in the Chess screen');
     assert.deepEqual(await page.evaluate(() => window.__mockBackend.tables.wallets.map(wallet => [wallet.user_id, wallet.coins])), balancesBeforeDrawActions, 'draw offers and acceptance do not change any wallet balance');
+
+    async function seedIntendedClaimPosition() {
+      const version = await page.evaluate(() => {
+        const backend = window.__mockBackend;
+        const match = backend.tables.ludo_chess_matches[0];
+        const state = window.LudoChess.initialState();
+        const board = Array(64).fill('.');
+        board[60] = 'K'; board[4] = 'k'; board[56] = 'R'; board[7] = 'r';
+        state.board = board.join(''); state.turn = 0; state.castling = ''; state.en_passant = -1;
+        state.halfmove = 99; state.fullmove = 51; state.last_move = null; state.winner = null; state.result = null; state.check = false;
+        state.position_history = [window.LudoChess.positionKey(state)];
+        match.version++; match.state = state; match.draw_offer = null;
+        const room = backend.tables.rooms.find(row => row.id === match.room_id);
+        if (room) room.status = 'active';
+        const history = backend.tables.match_history.find(row => row.room_id === match.room_id);
+        if (history) Object.assign(history, { status: 'active', winner_id: null, result: null });
+        backend.emit('ludo_chess_matches', { event: 'UPDATE', new: match });
+        if (room) backend.emit('rooms', { event: 'UPDATE', new: room });
+        return match.version;
+      });
+      await page.waitForFunction(value => document.querySelector('#online-match-version').textContent === 'Version ' + value && document.querySelector('#online-chess-board [data-square="56"] .online-chess-piece'), {}, version);
+      return version;
+    }
+    await page.click('#online-leave-room');
+    await page.waitForFunction(() => document.querySelector('#online-room-card').classList.contains('hidden'));
+    await page.select('#online-mode', 'ludo_chess');
+    await page.evaluate(() => {
+      const state = window.__mockBackend;
+      state.tables.rooms = state.tables.rooms.filter(row => row.id !== 'chess-room');
+      state.tables.room_members = state.tables.room_members.filter(row => row.room_id !== 'chess-room');
+      state.tables.room_invites = state.tables.room_invites.filter(row => row.room_id !== 'chess-room');
+      state.tables.ludo_chess_matches = state.tables.ludo_chess_matches.filter(row => row.room_id !== 'chess-room');
+      state.tables.match_history = state.tables.match_history.filter(row => row.room_id !== 'chess-room');
+    });
+    await page.click('#online-create-room');
+    await page.waitForFunction(() => !document.querySelector('#online-room-card').classList.contains('hidden'));
+    await page.$eval('#online-ready', el => el.scrollIntoView({ block: 'center' }));
+    if (await page.$eval('#online-ready', el => el.textContent) !== 'Mark not ready') await page.click('#online-ready');
+    await page.waitForFunction(() => document.querySelector('#online-ready').textContent === 'Mark not ready');
+    await page.$eval('#online-start-room', el => el.scrollIntoView({ block: 'center' }));
+    await page.click('#online-start-room');
+    await page.waitForFunction(() => !document.querySelector('#online-chess-play').classList.contains('hidden') && document.querySelectorAll('#online-chess-board [data-square]').length === 64);
+
+    const playIntendedVersion = await seedIntendedClaimPosition();
+    await page.click('#online-chess-board [data-square="56"]');
+    await page.waitForSelector('#online-chess-board [data-square="48"].is-legal');
+    await page.click('#online-chess-board [data-square="48"]');
+    await page.waitForFunction(() => !document.querySelector('#online-chess-play-claimable-move').classList.contains('hidden'));
+    await page.click('#online-chess-play-claimable-move');
+    await page.waitForFunction(value => document.querySelector('#online-match-version').textContent === 'Version ' + (value + 1), {}, playIntendedVersion);
+    const playedMatch = await page.evaluate(() => window.__mockBackend.tables.ludo_chess_matches[0]);
+    assert.equal(playedMatch.state.board[48], 'R', 'choosing Play intended move applies the declared move instead of claiming');
+    assert.equal(playedMatch.state.phase, 'active', 'playing the intended move leaves the claimable game active for the opponent');
+
+    const intendedClaimVersion = await seedIntendedClaimPosition();
+    const chessMovesBeforeClaim = await page.evaluate(() => window.__mockBackend.rpcCalls.filter(call => call.name === 'ludo_chess_move').length);
+    await page.click('#online-chess-board [data-square="56"]');
+    await page.waitForSelector('#online-chess-board [data-square="48"].is-legal');
+    await page.click('#online-chess-board [data-square="48"]');
+    await page.waitForFunction(() => !document.querySelector('#online-chess-claim-draw').classList.contains('hidden') && !document.querySelector('#online-chess-play-claimable-move').classList.contains('hidden'));
+    assert.match(await page.$eval('#online-chess-result', el => el.textContent), /claiming ends the game before the move/i, 'the UI explains that an intended-move claim leaves the board unchanged');
+    assert.equal(await page.evaluate(() => window.__mockBackend.rpcCalls.filter(call => call.name === 'ludo_chess_move').length), chessMovesBeforeClaim, 'selecting a claimable intended move does not silently play it');
+    await page.click('#online-chess-claim-draw');
+    await page.waitForFunction(value => document.querySelector('#online-match-version').textContent === 'Version ' + (value + 1) && document.querySelector('#online-match-turn').textContent.includes('50-move claim'), {}, intendedClaimVersion);
+    const intendedClaimCall = await page.evaluate(() => window.__mockBackend.rpcCalls.findLast(call => call.name === 'claim_ludo_chess_draw_by_move'));
+    const claimedMatch = await page.evaluate(() => window.__mockBackend.tables.ludo_chess_matches[0]);
+    assert.equal(intendedClaimCall.args.p_from, 56, 'the server claim RPC receives the declared source square');
+    assert.equal(intendedClaimCall.args.p_to, 48, 'the server claim RPC receives the declared intended destination');
+    assert.equal(intendedClaimCall.args.p_expected_version, intendedClaimVersion, 'the intended claim is bound to the observed authoritative version');
+    assert.equal(claimedMatch.state.board[56], 'R', 'claiming ends the match without applying the declared move');
+    assert.equal(claimedMatch.state.result, 'draw_fifty_move_claim', 'the authoritative result records the exact 50-move claim');
+    assert.equal(claimedMatch.state.draw_claim.intended_move.to, 48, 'the terminal state retains the declared move for match history');
+    const chessHistory = await page.evaluate(roomId => window.__mockBackend.tables.match_history.find(row => row.room_id === roomId), claimedMatch.room_id);
+    assert.equal(chessHistory.status, 'completed', 'the claim completes the match-history row');
+    assert.equal(chessHistory.result.state.result, 'draw_fifty_move_claim', 'the match-history result contains the server draw result');
 
     await page.click('#online-leave-room');
     await page.waitForFunction(() => document.querySelector('#online-room-card').classList.contains('hidden'));
