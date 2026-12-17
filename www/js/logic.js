@@ -17,8 +17,8 @@
  * Both: three 6s in a row forfeit the whole turn (the unused queue is lost), a capture and a token
  * reaching home each give a bonus roll (toggles), 6 to leave base, exact roll to reach home.
  *
- * Modes: 'classic', 'mystery' (Mystery Tiles: ? and ! tiles on the track spin a wheel of events) and
- *        'lucky' (Lucky Chaos Ludo: Lucky/Danger tiles, streaks, revenge, charge meter + Mega Wheel, King tokens, powers).
+ * Modes: 'classic', 'mystery', 'lucky' (Lucky Chaos Ludo), 'quick' (2 tokens), 'team' (2v2, partners
+ *        opposite), 'arrow' (exact land on arrow → jump 4, path captures) and 'friendly' (no captures).
  */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory();
@@ -29,9 +29,16 @@
   var TRACK = 52, LAST_TRACK = 50, CIRCLE = 51, COL0 = 52, HOME = 57, PIECES = 4;
   var START_SQUARES = [0, 13, 26, 39];
   var STAR_SQUARES = [8, 21, 34, 47];
-  var DEFAULT_RULES = { rollStyle: 'star', safeSquares: true, captureToEnter: false, blocks: false, bonusOnCapture: true, bonusOnHome: true };
+  var ARROW_SQUARES = [4, 17, 30, 43]; // board number 4 on each side (absolute index 4, then +13). Not the old 2/7 squares.
+  var ARROW_JUMP = 4; // land on arrow → advance exactly this many squares (no chaining)
+  // Danger (khatra) zone: the 3 track squares the jump passes THROUGH (between the arrow and the stop).
+  // Arrow 4 → 5, 6, 7 (stop on 8 = star). Visual only: a token sitting here can be captured by an arrow jump.
+  var ARROW_DANGER = ARROW_JUMP - 1;
+  var ARROW_DANGER_SQUARES = [];
+  ARROW_SQUARES.forEach(function (a) { for (var d = 1; d <= ARROW_DANGER; d++) ARROW_DANGER_SQUARES.push((a + d) % 52); });
+  var DEFAULT_RULES = { rollStyle: 'star', safeSquares: true, captureToEnter: false, blocks: false, bonusOnCapture: true, bonusOnHome: true, arrows: false, noCapture: false };
   var LEVELS = ['easy', 'medium', 'hard'];
-  var MODES = ['classic', 'mystery', 'lucky'];
+  var MODES = ['classic', 'mystery', 'lucky', 'quick', 'team', 'arrow', 'friendly'];
   var MAX_SIXES = 3;
 
   // Mystery Tiles: fixed tiles on the track (absolute squares, never a start or star square)
@@ -55,6 +62,473 @@
     jump6: { name: 'Jump +6', text: 'This token jumps 6 squares forward.', good: true },
     calm: { name: 'Calm', text: 'Nothing happens.', good: null }
   };
+
+  // ---------- Sovereign pawn perks (Phase L1: data-driven registry) ----------
+  // Token skins are cosmetic by default. A skin whose catalog entry carries a `perk`
+  // id opts its seat into gameplay perks; Classic (no perk id) plays exactly the
+  // classic rules — every hook below is a no-op when perkOf() returns null.
+  // Later kings are added as DATA: a new PERK_DEFS entry reusing these effect
+  // functions (or adding one), plus a skin entry pointing at it — no engine change.
+  // State (all JSON-safe, so save/load carries them; legacy states without these
+  // fields keep working because every reader defaults them):
+  //   st.perkSkin[seat]  perk id equipped by that seat, or null
+  //   st.perkStep[seat]  per-piece pending +1 step bonus flags (Demetrius star)
+  //   st.perkCoin[seat]  sticky match flag: a George capture doubled this seat's coins
+  // Phase L2 adds a generic trigger/effect system on top of the L1 engine.
+  // A perk def is DATA: trigger lists (onStar, onLand, onCapture, onSix,
+  // onHome, onCorner, onDivider, onHomeApproach, onHighRoll, onLowRoll,
+  // onProximity, onApproach, onAllyCaptured) plus passive traits (endure,
+  // mutual, vault, pierce, aegis, once). Effects are generic functions in
+  // PERK_EFFECTS; dispatch (applyTrigger) passes (st, seat, piece, abs,
+  // entry, extra) so no perk needs a one-off hook in move().
+  // Fair readings (documented per pawn in the phase report): durations
+  // written as "for 2 turns" become either a turnCount window checked at
+  // use time (rollFloor, relocate, disableStar, tileSanctuary) or an
+  // until-consumed aura (zoneEndure), because the effect system has no
+  // per-piece turn expiry; coin effects are match-end bonuses, not cash.
+  // State (all JSON-safe, so save/load carries them; legacy states without
+  // these fields keep working because every reader defaults them):
+  //   st.perkSkin[seat]  perk id equipped by that seat, or null
+  //   st.perkStep[seat]  per-piece pending step bonus (number, 0 = none)
+  //   st.perkCoin[seat]  sticky match flag: a George capture doubled this seat's coins
+  //   st.perkBonusCoins[seat]  flat match-end coin bonus (Rostom +50, Levan +25, David IV +50/capture)
+  //   st.perkRollFloor[seat]  turnCount until which rolls below 3 count as 3 (George V)
+  //   st.perkRelocate[seat]  turnCount until which a captured ally returns to the nearest star (Tamar)
+  //   st.perkRelic[seat]  { abs, piece } left by a captured Archil II, resolved on the next roll
+  //   st.perkUnsafe[]  { abs, until } star squares disabled by Bagrat VI (capturable while active)
+  //   st.perkSafeTiles[]  { abs, until|null } sanctuary squares (Alexander I x2, Vakhtang V, Archil relic)
+  //   st.perkOnceFired[seat]  { perkId: true } for once-per-match perks (George II of Georgia)
+  //   st.perkEndureSpent[seat]  per-piece flag: a consumed endure stand does not reform until recaptured
+  var DIVIDER_SQUARES = [0, 12, 13, 25, 26, 38, 39, 51]; // quadrant seams (start squares double as dividers)
+  function quadrant(abs) { return Math.floor(abs / 13); }
+  var PERK_DEFS = {
+    demetrius: { id: 'demetrius', name: 'King Demetrius I of Georgia', banner: 'VINEYARD SHIELD',
+      onStar: ['allyStep1', 'vineAdjacent'] },
+    george: { id: 'george', name: 'King George III of Georgia', banner: 'GOLDEN AGE SPRINT',
+      onCapture: ['sprint2', 'coinDouble'] },
+    // --- Sovereign Kings pack (L2): one pawn per unique monarch, latest/most-specific V6 wording ---
+    'george-v': { id: 'george-v', name: 'King George V of Georgia', banner: 'BRILLIANT RESTORER',
+      onStar: ['allyLeap2', { e: 'rollFloor', turns: 2 }] },
+    'george-xii': { id: 'george-xii', name: 'King George XII of Georgia', banner: 'LAST CROWN',
+      onStar: ['allyStep1', 'coinDouble'] },
+    'heraclius-ii': { id: 'heraclius-ii', name: 'King Heraclius II of Georgia', banner: 'KARTLI SHIELD',
+      onLand: ['allyStep1', { e: 'zoneEndure', r: 3 }] },
+    jesse: { id: 'jesse', name: 'Jesse of Kakheti and Kartli', banner: 'DUAL THRONE',
+      onStar: [{ e: 'zoneEndure', r: 2 }] },
+    'solomon-i': { id: 'solomon-i', name: 'Solomon I of Imereti', banner: 'IMERETI AWAKENING',
+      onCapture: ['breakout', 'selfSprint2'] },
+    'vakhtang-vi': { id: 'vakhtang-vi', name: 'Vakhtang VI of Kartli', banner: 'LAW-GIVER',
+      onLand: [{ e: 'zoneEndure', r: 2 }] },
+    'erekle-i': { id: 'erekle-i', name: 'Erekle I of Kakheti and Kartli', banner: 'EAGLE SPRINT',
+      onHighRoll: [{ e: 'allyPropel2', r: 2 }] },
+    archil: { id: 'archil', name: 'Archil of Imereti and Kakheti', banner: 'ROYAL SUMMONS',
+      onHomeApproach: ['homeSummon2'] },
+    'teimuraz-i': { id: 'teimuraz-i', name: 'Teimuraz I of Kakheti', banner: "MARTYR'S RALLY",
+      onAllyCaptured: ['allyStep1'] },
+    'george-xi': { id: 'george-xi', name: 'George XI of Kartli', banner: 'SHIELD CLASH',
+      onProximity: ['proxStep', { e: 'repel', r: 2 }] },
+    rostom: { id: 'rostom', name: 'Rostom of Kartli', banner: "ROSTOM'S BOUNTY",
+      onStar: ['allyStep1', { e: 'coinBonus', amt: 50 }] },
+    'giorgi-vii': { id: 'giorgi-vii', name: 'Giorgi VII of Georgia', banner: 'NAKHICHEVAN STAND',
+      endure: { knock: 2, stun: true } },
+    'luarsab-i': { id: 'luarsab-i', name: 'Luarsab I of Kartli', banner: 'MUTUAL CLASH',
+      mutual: true },
+    levan: { id: 'levan', name: 'Levan of Kakheti', banner: 'KAKHETI VISION',
+      onStar: ['selfStep1', { e: 'coinBonus', amt: 25 }] },
+    'constantine-ii': { id: 'constantine-ii', name: 'Constantine II of Georgia', banner: 'CORNER BASTION',
+      onCorner: [{ e: 'zoneEndure', r: 2 }] },
+    'george-ii-kakheti': { id: 'george-ii-kakheti', name: 'George II of Kakheti', banner: 'IRON COUNTER-BASH',
+      endure: { knock: 2, stun: true } },
+    'alexander-i-kakheti': { id: 'alexander-i-kakheti', name: 'Alexander I of Kakheti', banner: 'DIPLOMATIC SANCTUARY',
+      onLand: [{ e: 'tileSanctuary', turns: 2 }] },
+    'alexander-ii-imereti': { id: 'alexander-ii-imereti', name: 'Alexander II of Imereti', banner: 'IMERETI BASTION',
+      onCorner: [{ e: 'zoneEndure', r: 2 }] },
+    'george-iv': { id: 'george-iv', name: 'George IV Lasha', banner: 'CHIVALRIC CHARGE',
+      onLand: [{ e: 'charge3', n: 3 }] },
+    rusudan: { id: 'rusudan', name: 'Queen Rusudan of Georgia', banner: 'GOLDEN DOUBLE',
+      onLowRoll: ['selfStepV'] },
+    'demetre-ii': { id: 'demetre-ii', name: 'Demetre II the Self-Sacrificer', banner: "MARTYR'S SURGE",
+      onAllyCaptured: ['allyStep2'] },
+    'bagrat-iii': { id: 'bagrat-iii', name: 'Bagrat III of Georgia', banner: "UNIFIER'S STEP",
+      onSix: ['allyStep1'], onHome: ['allyStep1'] },
+    'giorgi-vi': { id: 'giorgi-vi', name: 'Giorgi VI the Minor', banner: "MINOR'S AEGIS",
+      aegis: true },
+    'david-iv': { id: 'david-iv', name: 'David IV the Builder', banner: "BUILDER'S EDGE",
+      pierce: true, onCapture: [{ e: 'coinBonus', amt: 50 }] },
+    tamar: { id: 'tamar', name: 'Queen Tamar the Great', banner: "TAMAR'S GRACE",
+      onStar: ['allyStep1', { e: 'relocate', turns: 2 }] },
+    'alexander-i-georgia': { id: 'alexander-i-georgia', name: 'Alexander I of Georgia', banner: 'HOLY SANCTUARY',
+      onLand: [{ e: 'tileSanctuary', turns: 2 }] },
+    'vakhtang-v': { id: 'vakhtang-v', name: 'Vakhtang V of Kartli', banner: "PEACEMAKER'S VETO",
+      onLand: [{ e: 'tileSanctuary', turns: 1 }] },
+    'simon-i': { id: 'simon-i', name: 'Simon I of Kartli', banner: 'ARC CLEAVE',
+      onCapture: [{ e: 'cleave', n: 2 }] },
+    'george-viii': { id: 'george-viii', name: 'George VIII of Georgia', banner: 'BOUNDARY BARRIER',
+      onDivider: [{ e: 'zoneEndure', r: 3 }] },
+    'constantine-i': { id: 'constantine-i', name: 'Constantine I of Georgia', banner: 'RECIPROCAL STRIKE',
+      onAllyCaptured: ['allyStep1', 'reciprocalKill'] },
+    'david-vi': { id: 'david-vi', name: 'David VI of Georgia', banner: 'EAGLE VAULT',
+      vault: true },
+    'bagrat-iv': { id: 'bagrat-iv', name: 'Bagrat IV of Georgia', banner: 'IRON CHOKEPOINT',
+      endure: { knock: 1 } },
+    'archil-ii': { id: 'archil-ii', name: 'Archil II of Kakheti', banner: 'RELIC CROSS',
+      onAllyCaptured: ['relic'] },
+    'george-ii-georgia': { id: 'george-ii-georgia', name: 'George II of Georgia', banner: 'ROYAL TRANSFER',
+      onStar: ['allyStep2'], once: true },
+    'george-i': { id: 'george-i', name: 'George I of Georgia', banner: 'LANE PRESSURE',
+      onLand: ['selfStep1'] },
+    'david-viii': { id: 'david-viii', name: 'David VIII of Georgia', banner: 'FLANK AMBUSH',
+      onLand: [{ e: 'charge3', n: 3 }] },
+    'bagrat-vi': { id: 'bagrat-vi', name: 'Bagrat VI of Georgia', banner: 'SANCTUARY BREAKER',
+      onLand: [{ e: 'disableStar', turns: 2 }] },
+    // --- First cross-volume heroes trio (L2) ---
+    scipio: { id: 'scipio', name: 'Scipio Africanus', banner: 'ZAMA ENVELOPMENT',
+      onApproach: ['approachStep', 'approachFreeze'] },
+    'sitting-bull': { id: 'sitting-bull', name: 'Sitting Bull', banner: 'SUN DANCE RALLY',
+      onStar: ['cleanse', { e: 'allyPropel2', r: 2 }] },
+    zenobia: { id: 'zenobia', name: 'Queen Zenobia', banner: 'PALMYRA AURA',
+      onLand: ['quadrantStep1'] }
+  };
+  function perkOf(st, seat) { var a = st.perkSkin; var id = Array.isArray(a) ? a[seat] : null; return (id && PERK_DEFS[id]) || null; }
+  function setPerkSkin(st, seat, perkId) {
+    if (!Array.isArray(st.perkSkin) || st.perkSkin.length !== 4) st.perkSkin = [null, null, null, null];
+    st.perkSkin[seat] = PERK_DEFS[perkId] ? perkId : null;
+  }
+  function perkStepArr(st, seat) {
+    if (!Array.isArray(st.perkStep) || st.perkStep.length !== 4) st.perkStep = [null, null, null, null];
+    if (!Array.isArray(st.perkStep[seat]) || st.perkStep[seat].length !== nPieces(st)) {
+      var a = []; for (var k = 0; k < nPieces(st); k++) a.push(0); st.perkStep[seat] = a;
+    }
+    return st.perkStep[seat];
+  }
+  function perkStepValue(st, seat, piece) {
+    return (Array.isArray(st.perkStep) && Array.isArray(st.perkStep[seat]) && st.perkStep[seat][piece]) || 0;
+  }
+  function perkStepActive(st, seat, piece) { return perkStepValue(st, seat, piece) > 0; }
+  function perkCoinArr(st) { if (!Array.isArray(st.perkCoin) || st.perkCoin.length !== 4) st.perkCoin = [false, false, false, false]; return st.perkCoin; }
+  function coinMultiplier(st, seat) { return (Array.isArray(st.perkCoin) && st.perkCoin[seat]) ? 2 : 1; }
+  function perkBonusArr(st) { if (!Array.isArray(st.perkBonusCoins) || st.perkBonusCoins.length !== 4) st.perkBonusCoins = [0, 0, 0, 0]; return st.perkBonusCoins; }
+  function perkBonusTotal(st, seat) { return (Array.isArray(st.perkBonusCoins) && st.perkBonusCoins[seat]) || 0; }
+  function perkUnsafeArr(st) { if (!Array.isArray(st.perkUnsafe)) st.perkUnsafe = []; return st.perkUnsafe; }
+  function perkSafeArr(st) { if (!Array.isArray(st.perkSafeTiles)) st.perkSafeTiles = []; return st.perkSafeTiles; }
+  function perkOnceFired(st, seat, id) { return !!(st.perkOnceFired && st.perkOnceFired[seat] && st.perkOnceFired[seat][id]); }
+  function markPerkOnce(st, seat, id) {
+    if (!Array.isArray(st.perkOnceFired) || st.perkOnceFired.length !== 4) st.perkOnceFired = [null, null, null, null];
+    if (!st.perkOnceFired[seat]) st.perkOnceFired[seat] = {};
+    st.perkOnceFired[seat][id] = true;
+  }
+  function perkEndureSpentArr(st, seat) {
+    if (!Array.isArray(st.perkEndureSpent) || st.perkEndureSpent.length !== 4) st.perkEndureSpent = [null, null, null, null];
+    if (!Array.isArray(st.perkEndureSpent[seat]) || st.perkEndureSpent[seat].length !== nPieces(st)) {
+      var a = []; for (var k = 0; k < nPieces(st); k++) a.push(false); st.perkEndureSpent[seat] = a;
+    }
+    return st.perkEndureSpent[seat];
+  }
+  function perkEndureSpent(st, seat, piece) { return !!(Array.isArray(st.perkEndureSpent) && Array.isArray(st.perkEndureSpent[seat]) && st.perkEndureSpent[seat][piece]); }
+  function markEndureSpent(st, seat, piece) { perkEndureSpentArr(st, seat)[piece] = true; }
+  function isVineShielded(st, seat, piece) { return hasEffect(st, 'vine', seat, piece); }
+  function circDistAbs(a, b) { var d = Math.abs(a - b) % TRACK; return Math.min(d, TRACK - d); }
+  function nearestStarAbs(abs) { var best = STAR_SQUARES[0], bd = 99; STAR_SQUARES.forEach(function (s) { var d = circDistAbs(s, abs); if (d < bd) { bd = d; best = s; } }); return best; }
+  function isUnsafe(st, abs) { return perkUnsafeArr(st).some(function (e) { return e.abs === abs && st.turnCount <= e.until; }); }
+  /** A square is safe by geometry (start/star), by sanctuary, and never when disabled. */
+  function isSafeSquare(st, abs) {
+    if (isUnsafe(st, abs)) return false;
+    if (isSafeAbs(abs)) return true;
+    return perkSafeArr(st).some(function (e) { return e.abs === abs && (e.until == null || st.turnCount <= e.until); });
+  }
+  function hasEndure(st, seat, piece) { return hasEffect(st, 'endure', seat, piece); }
+  function endureEffect(st, seat, piece) { for (var i = 0; i < st.effects.length; i++) { var e = st.effects[i]; if (e.type === 'endure' && e.seat === seat && e.piece === piece) return e; } return null; }
+  function endureTargets(st, seat, abs) { return tokensAt(st, abs, seat).filter(function (t) { return hasEndure(st, t.seat, t.piece); }); }
+  function consumeEndure(st, seat, piece) { st.effects = st.effects.filter(function (e) { return !(e.type === 'endure' && e.seat === seat && e.piece === piece); }); }
+  function isMutual(st, seat, piece) { var def = perkOf(st, seat); return !!(def && def.mutual); }
+  function mutualTargets(st, seat, abs) { return tokensAt(st, abs, seat).filter(function (t) { return isMutual(st, t.seat, t.piece); }); }
+  function hasAllyWithin(st, seat, abs, r, exceptPiece) {
+    for (var i = 0; i < nPieces(st); i++) { if (i === exceptPiece) continue; var p = st.pieces[seat][i]; if (onTrack(p) && circDistAbs(absOf(seat, p), abs) <= r) return true; }
+    return false;
+  }
+  /** Slide a main-track piece `n` squares back (clamped at the start square). */
+  function knockBack(st, seat, piece, n) {
+    var from = st.pieces[seat][piece]; if (!onTrack(from)) return null;
+    var c = from;
+    for (var k = 0; k < n; k++) { if (c === CIRCLE) c = LAST_TRACK; else c = Math.max(0, c - 1); }
+    st.pieces[seat][piece] = c;
+    return { piece: piece, from: from, to: c };
+  }
+  // Effect implementations, one per registry effect name. Signature:
+  //   fn(st, seat, piece, abs, entry, extra)
+  // where `piece` is the triggering piece (or the victim for onAllyCaptured),
+  // `abs` the landing/capture square, `entry` the registry entry (params),
+  // and `extra` trigger context ({ v } for roll triggers, { attacker } for
+  // ally-captured, { moverSeat, moverPiece } for approach).
+  function fxAllyStep1(st, seat) {
+    var granted = [];
+    for (var i = 0; i < nPieces(st); i++) if (onTrack(st.pieces[seat][i])) { perkStepArr(st, seat)[i] = Math.max(perkStepArr(st, seat)[i], 1); granted.push(i); }
+    return granted;
+  }
+  function fxAllyStep2(st, seat) {
+    var granted = [];
+    for (var i = 0; i < nPieces(st); i++) if (onTrack(st.pieces[seat][i])) { perkStepArr(st, seat)[i] = Math.max(perkStepArr(st, seat)[i], 2); granted.push(i); }
+    return granted;
+  }
+  function fxVineAdjacent(st, seat, piece, abs) {
+    var shielded = [];
+    for (var i = 0; i < nPieces(st); i++) {
+      if (i === piece) continue;
+      var p = st.pieces[seat][i];
+      if (!onTrack(p) || isVineShielded(st, seat, i)) continue;
+      if (circDistAbs(absOf(seat, p), abs) <= 1) { st.effects.push({ type: 'vine', seat: seat, piece: i, at: st.turnCount }); shielded.push(i); }
+    }
+    return shielded;
+  }
+  function sprintPath(st, seat, from) {
+    var path = [], c = from, enter = canEnter(st, seat);
+    for (var k = 0; k < 2; k++) {
+      var nx = stepFwd(c, enter);
+      if (nx === null || !onTrack(nx)) break; // sprint stays on the main track (never into the home column)
+      if (opponentBlockAt(st, seat, absOf(seat, nx))) break;
+      path.push(nx); c = nx;
+    }
+    return path;
+  }
+  function fxSprint2(st, seat) {
+    var moved = [];
+    for (var i = 0; i < nPieces(st); i++) {
+      var p = st.pieces[seat][i];
+      if (!onTrack(p) || isFrozen(st, seat, i)) continue;
+      var path = sprintPath(st, seat, p);
+      if (!path.length) continue;
+      st.pieces[seat][i] = path[path.length - 1];
+      moved.push({ piece: i, from: p, to: path[path.length - 1] });
+    }
+    return moved;
+  }
+  function fxAllyLeap2(st, seat) { // George V: every on-track ally leaps +2 now (not a pending bonus)
+    var moved = [];
+    for (var i = 0; i < nPieces(st); i++) {
+      var p = st.pieces[seat][i];
+      if (!onTrack(p) || isFrozen(st, seat, i)) continue;
+      var path = sprintPath(st, seat, p);
+      if (!path.length) continue;
+      st.pieces[seat][i] = path[path.length - 1];
+      moved.push({ piece: i, from: p, to: path[path.length - 1] });
+    }
+    return moved;
+  }
+  function fxSelfStep1(st, seat, piece) { if (!onTrack(st.pieces[seat][piece])) return false; perkStepArr(st, seat)[piece] = Math.max(perkStepArr(st, seat)[piece], 1); return true; }
+  function fxSelfStep2(st, seat, piece) { if (!onTrack(st.pieces[seat][piece])) return false; perkStepArr(st, seat)[piece] = Math.max(perkStepArr(st, seat)[piece], 2); return true; }
+  function fxSelfStepV(st, seat, piece, abs, ent, extra) { // Rusudan: pending += the roll just made (total becomes 2x)
+    if (!onTrack(st.pieces[seat][piece]) || !extra || !extra.v) return false;
+    perkStepArr(st, seat)[piece] = perkStepArr(st, seat)[piece] + extra.v; return extra.v;
+  }
+  function fxSelfSprint2(st, seat, piece) {
+    var p = st.pieces[seat][piece];
+    if (!onTrack(p) || isFrozen(st, seat, piece)) return null;
+    var path = sprintPath(st, seat, p);
+    if (!path.length) return null;
+    st.pieces[seat][piece] = path[path.length - 1];
+    return { piece: piece, from: p, to: path[path.length - 1] };
+  }
+  function fxCoinDouble(st, seat) { perkCoinArr(st)[seat] = true; return true; }
+  function fxCoinBonus(st, seat, piece, abs, ent) { var amt = (ent && ent.amt) || 0; perkBonusArr(st)[seat] += amt; return amt; }
+  function fxZoneEndure(st, seat, piece, abs, ent) { // aura: allies within r of the square survive the next strike each
+    var r = (ent && ent.r) || 2, granted = [];
+    for (var i = 0; i < nPieces(st); i++) {
+      var p = st.pieces[seat][i];
+      if (!onTrack(p) || hasEndure(st, seat, i)) continue;
+      if (circDistAbs(absOf(seat, p), abs) <= r) { st.effects.push({ type: 'endure', seat: seat, piece: i, knock: 0 }); granted.push(i); }
+    }
+    return granted;
+  }
+  function fxBreakout(st, seat) { // Solomon: every base pawn steps out onto the start square at once
+    var out = [];
+    for (var i = 0; i < nPieces(st); i++) if (st.pieces[seat][i] === -1) { st.pieces[seat][i] = 0; out.push(i); }
+    return out;
+  }
+  function fxQuadrantStep1(st, seat, piece, abs) {
+    var q = quadrant(abs), granted = [];
+    for (var i = 0; i < nPieces(st); i++) { var p = st.pieces[seat][i]; if (onTrack(p) && quadrant(absOf(seat, p)) === q) { perkStepArr(st, seat)[i] = Math.max(perkStepArr(st, seat)[i], 1); granted.push(i); } }
+    return granted;
+  }
+  function fxHomeSummon2(st, seat, piece, abs) { // Archil: landing near the home stretch summons base pawns with +2
+    var rel = posFromAbs(seat, abs), granted = [];
+    if (rel < 49 || rel > 51) return granted;
+    for (var i = 0; i < nPieces(st); i++) if (st.pieces[seat][i] === -1) { perkStepArr(st, seat)[i] = Math.max(perkStepArr(st, seat)[i], 2); granted.push(i); }
+    return granted;
+  }
+  function fxDisableStar(st, seat, piece, abs, ent) { // Bagrat VI: nearest star in an enemy quadrant stops being safe
+    if (quadrant(abs) === seat) return null;
+    var star = nearestStarAbs(abs), until = st.turnCount + ((ent && ent.turns) || 2) * activeLeft(st).length;
+    var arr = perkUnsafeArr(st), found = false;
+    arr.forEach(function (e) { if (e.abs === star) { e.until = until; found = true; } });
+    if (!found) arr.push({ abs: star, until: until });
+    return star;
+  }
+  function fxTileSanctuary(st, seat, piece, abs, ent) { // Alexander I x2, Vakhtang V: the landing square becomes safe
+    var until = st.turnCount + ((ent && ent.turns) || 2) * activeLeft(st).length;
+    var arr = perkSafeArr(st), found = false;
+    arr.forEach(function (e) { if (e.abs === abs) { e.until = until; found = true; } });
+    if (!found) arr.push({ abs: abs, until: until });
+    return abs;
+  }
+  function fxRollFloor(st, seat, piece, abs, ent) { // George V: rolls below 3 count as 3 while the window holds
+    if (!Array.isArray(st.perkRollFloor) || st.perkRollFloor.length !== 4) st.perkRollFloor = [null, null, null, null];
+    st.perkRollFloor[seat] = st.turnCount + ((ent && ent.turns) || 2) * activeLeft(st).length;
+    return true;
+  }
+  function fxRelocate(st, seat, piece, abs, ent) { // Tamar: a captured ally returns to the nearest star, not the yard
+    if (!Array.isArray(st.perkRelocate) || st.perkRelocate.length !== 4) st.perkRelocate = [null, null, null, null];
+    st.perkRelocate[seat] = st.turnCount + ((ent && ent.turns) || 2) * activeLeft(st).length;
+    return true;
+  }
+  function fxRelic(st, seat, piece, abs) { // Archil II: the capture square keeps a relic cross for the next roll
+    if (!Array.isArray(st.perkRelic) || st.perkRelic.length !== 4) st.perkRelic = [null, null, null, null];
+    st.perkRelic[seat] = { abs: abs, piece: piece };
+    return st.perkRelic[seat];
+  }
+  function fxAllyPropel2(st, seat, piece, abs, ent) { // Erekle / Sitting Bull: nearest ally within r sprints +2 now
+    var r = (ent && ent.r) || 2, best = -1, bd = 99;
+    for (var i = 0; i < nPieces(st); i++) {
+      if (i === piece) continue;
+      var p = st.pieces[seat][i];
+      if (!onTrack(p) || isFrozen(st, seat, i)) continue;
+      var d = circDistAbs(absOf(seat, p), abs);
+      if (d <= r && d < bd) { bd = d; best = i; }
+    }
+    if (best < 0) return null;
+    var from = st.pieces[seat][best], path = sprintPath(st, seat, from);
+    if (!path.length) return null;
+    st.pieces[seat][best] = path[path.length - 1];
+    return { piece: best, from: from, to: path[path.length - 1] };
+  }
+  function fxCleave(st, seat, piece, abs, ent) { // Simon: strictly-adjacent enemies (not the captured one) slide back
+    var n = (ent && ent.n) || 2, out = [];
+    if (abs == null) return out;
+    for (var o = 0; o < 4; o++) {
+      if (!st.pieces[o] || o === seat) continue;
+      for (var i = 0; i < nPieces(st); i++) {
+        var p = st.pieces[o][i];
+        if (!onTrack(p)) continue;
+        var a = absOf(o, p);
+        if (circDistAbs(a, abs) !== 1) continue;
+        if (st.rules.safeSquares && isSafeSquare(st, a)) continue;
+        if (isShielded(st, o, i) || isVineShielded(st, o, i) || hasEndure(st, o, i) || isMutual(st, o, i)) continue;
+        var kb = knockBack(st, o, i, n);
+        if (kb) out.push({ seat: o, piece: i, from: kb.from, to: kb.to });
+      }
+    }
+    return out;
+  }
+  function fxRepel(st, seat, piece, abs, ent) { // George XI: mover + nearest ally within r repel attackers 1 tile
+    var r = (ent && ent.r) || 2, granted = [];
+    function arm(i) { if (onTrack(st.pieces[seat][i]) && !hasEndure(st, seat, i)) { st.effects.push({ type: 'endure', seat: seat, piece: i, knock: 1 }); granted.push(i); } }
+    arm(piece);
+    var best = -1, bd = 99;
+    for (var i = 0; i < nPieces(st); i++) {
+      if (i === piece) continue;
+      var p = st.pieces[seat][i];
+      if (!onTrack(p)) continue;
+      var d = circDistAbs(absOf(seat, p), abs);
+      if (d <= r && d < bd) { bd = d; best = i; }
+    }
+    if (best >= 0) arm(best);
+    return granted;
+  }
+  function fxProxStep(st, seat, piece, abs) { // George XI: landing near an ally lifts both paws' next move by +1
+    var out = { mover: false, ally: null };
+    if (onTrack(st.pieces[seat][piece])) { perkStepArr(st, seat)[piece] = Math.max(perkStepArr(st, seat)[piece], 1); out.mover = true; }
+    var best = -1, bd = 99;
+    for (var i = 0; i < nPieces(st); i++) {
+      if (i === piece) continue;
+      var p = st.pieces[seat][i];
+      if (!onTrack(p)) continue;
+      var d = circDistAbs(absOf(seat, p), abs);
+      if (d <= 2 && d < bd) { bd = d; best = i; }
+    }
+    if (best >= 0) { perkStepArr(st, seat)[best] = Math.max(perkStepArr(st, seat)[best], 1); out.ally = best; }
+    return out;
+  }
+  function fxCleanse(st, seat) { // Sitting Bull: the rally lifts freezes off the whole seat
+    var before = st.effects.length;
+    st.effects = st.effects.filter(function (e) { return !(e.type === 'freeze' && e.seat === seat); });
+    return before - st.effects.length;
+  }
+  function fxApproachStep(st, seat, piece, abs, ent) { // Scipio: the approached piece gains +2 on its next move
+    if (!onTrack(st.pieces[seat][piece])) return false;
+    perkStepArr(st, seat)[piece] = Math.max(perkStepArr(st, seat)[piece], (ent && ent.v) || 2);
+    return true;
+  }
+  function fxApproachFreeze(st, seat, piece, abs, ent, extra) { // Scipio: the bypassing enemy token is locked in place
+    if (!extra || extra.moverSeat == null) return false;
+    if (isFrozen(st, extra.moverSeat, extra.moverPiece)) return false;
+    st.effects.push({ type: 'freeze', seat: extra.moverSeat, piece: extra.moverPiece, at: st.turnCount });
+    return true;
+  }
+  function fxCharge(st, seat, piece, abs, ent) { // George IV / David VIII: rush a capturable foe up to n ahead
+    var n = (ent && ent.n) || 3;
+    if (abs == null || st.pieces[seat][piece] !== posFromAbs(seat, abs)) return null; // mover no longer on the square
+    for (var d = 1; d <= n; d++) {
+      var a2 = (abs + d) % TRACK;
+      var caps = capturesAt(st, seat, a2).filter(function (t) { return !(st.rules.blocks && countOwnAt(st, t.seat, a2) >= 2); });
+      if (!caps.length) continue;
+      var t = caps[0], from = st.pieces[seat][piece];
+      st.pieces[seat][piece] = posFromAbs(seat, a2);
+      sendHome(st, seat, t, piece);
+      st.bonus++; // the charge earns the extra turn the chronicle promises
+      return { target: t, from: from, to: st.pieces[seat][piece] };
+    }
+    return null;
+  }
+  var PERK_EFFECTS = { allyStep1: fxAllyStep1, allyStep2: fxAllyStep2, vineAdjacent: fxVineAdjacent,
+    sprint2: fxSprint2, allyLeap2: fxAllyLeap2, selfStep1: fxSelfStep1, selfStep2: fxSelfStep2, selfStepV: fxSelfStepV,
+    selfSprint2: fxSelfSprint2, coinDouble: fxCoinDouble, coinBonus: fxCoinBonus, zoneEndure: fxZoneEndure,
+    breakout: fxBreakout, quadrantStep1: fxQuadrantStep1, homeSummon2: fxHomeSummon2, disableStar: fxDisableStar,
+    tileSanctuary: fxTileSanctuary, rollFloor: fxRollFloor, relocate: fxRelocate, relic: fxRelic,
+    allyPropel2: fxAllyPropel2, cleave: fxCleave, repel: fxRepel, proxStep: fxProxStep, cleanse: fxCleanse,
+    approachStep: fxApproachStep, approachFreeze: fxApproachFreeze, charge3: fxCharge };
+  /** Generic trigger dispatch: runs every effect in def[key], collecting grants. */
+  function applyTrigger(st, seat, piece, abs, key, extra) {
+    var def = perkOf(st, seat); if (!def || !def[key]) return null;
+    if (def.once && perkOnceFired(st, seat, def.id)) return null;
+    var out = { id: def.id, trigger: key, banner: def.banner, grants: [] };
+    def[key].forEach(function (ent) {
+      var name = typeof ent === 'string' ? ent : ent.e;
+      if (name === 'reciprocalKill') { out.grants.push({ e: name, r: 'deferred' }); return; } // needs the attacker: see applyAllyCapturedPerk
+      var fn = PERK_EFFECTS[name]; if (!fn) return;
+      out.grants.push({ e: name, r: fn(st, seat, piece, abs, ent, extra) });
+    });
+    if (def.once) markPerkOnce(st, seat, def.id);
+    return out;
+  }
+  function applyStarPerk(st, seat, piece, abs) { // L1 shape preserved: trigger 'star', stepBonus + vineShield fields
+    var out = applyTrigger(st, seat, piece, abs, 'onStar');
+    if (!out) return null;
+    out.trigger = 'star'; out.stepBonus = []; out.vineShield = [];
+    out.grants.forEach(function (g) { if (g.e === 'allyStep1') out.stepBonus = g.r; if (g.e === 'vineAdjacent') out.vineShield = g.r; });
+    return out;
+  }
+  function applyCapturePerk(st, seat, piece, abs) { // L1 shape preserved: trigger 'capture', sprint + coinDouble fields
+    var out = applyTrigger(st, seat, piece, abs, 'onCapture');
+    if (!out) return null;
+    out.trigger = 'capture'; out.sprint = []; out.coinDouble = false;
+    out.grants.forEach(function (g) { if (g.e === 'sprint2') out.sprint = g.r; if (g.e === 'coinDouble') out.coinDouble = !!g.r; });
+    return out;
+  }
+  /** Defender-side triggers for a captured pawn (victim seat, victim piece, capture square). */
+  function applyAllyCapturedPerk(st, seat, piece, abs, attacker) {
+    var def = perkOf(st, seat); if (!def || !def.onAllyCaptured) return null;
+    var out = applyTrigger(st, seat, piece, abs, 'onAllyCaptured', { attacker: attacker });
+    if (!out) return null;
+    out.trigger = 'allyCaptured';
+    if (def.onAllyCaptured.indexOf('reciprocalKill') >= 0 && attacker && onTrack(st.pieces[attacker.seat][attacker.piece])) {
+      sendHome(st, seat, { seat: attacker.seat, piece: attacker.piece }, piece);
+      out.reciprocal = { seat: attacker.seat, piece: attacker.piece };
+    }
+    return out;
+  }
+  /** Vine-shielded enemies sitting on `abs` that an attack just landed on: the attack reflects. */
+  function vineReflectTargets(st, seat, abs) {
+    return tokensAt(st, abs, seat).filter(function (t) { return isVineShielded(st, t.seat, t.piece); });
+  }
 
   // ---------- RNG (mulberry32 with serialisable state) ----------
   function rngNext(state) {
@@ -103,19 +577,50 @@
   /**
    * seats: array of 4 entries, each null (empty seat) or { type: 'human' | 'ai', level?: 'easy'|'medium'|'hard' }.
    * Needs at least 2 players. mode: 'classic' | 'mystery'.
+   * perks (optional): array of 4 perk ids (or null) equipped by each seat; unknown ids are ignored.
    */
-  function newGame(seats, rules, seed, mode) {
+  function nPieces(st) { return (st && st.nPieces) || PIECES; }
+  /** Team Ludo: partners sit opposite. Team 0 is seats 0 and 2, team 1 is seats 1 and 3. */
+  function teamOf(seat) { return seat % 2; }
+  function partnerOf(seat) { return (seat + 2) % 4; }
+  function arrowsOn(st) { return !!(st && st.rules && (st.mode === 'arrow' || st.rules.arrows)); }
+  function newGame(seats, rules, seed, mode, perks) {
     var players = [];
     for (var i = 0; i < 4; i++) if (seats[i]) players.push(i);
-    if (players.length < 2) throw new Error('need at least 2 players');
     var md = MODES.indexOf(mode) >= 0 ? mode : 'classic';
+    if (md === 'team') { if (players.length !== 4) throw new Error('Team Ludo needs all 4 seats'); }
+    else if (players.length < 2) throw new Error('need at least 2 players');
+    var np = md === 'quick' ? 2 : PIECES;
+    var rr = normRules(rules);
+    if (md === 'arrow') rr.arrows = true;
+    if (md === 'friendly') rr.noCapture = true;
+    var blank = function () { var a = []; for (var k = 0; k < np; k++) a.push(-1); return a; };
+    // Arrow mode: each player begins with token 0 already on their start square (no 6 needed to get moving).
+    var startPieces = function () {
+      var a = blank();
+      if (md === 'arrow') a[0] = 0;
+      return a;
+    };
     var st = {
       v: 2,
       mode: md,
+      nPieces: np,
       seats: seats.map(function (x) { return x ? { type: x.type === 'ai' ? 'ai' : 'human', level: LEVELS.indexOf(x.level) >= 0 ? x.level : 'medium' } : null; }),
       players: players,
-      pieces: seats.map(function (x) { return x ? [-1, -1, -1, -1] : null; }),
-      rules: normRules(rules),
+      pieces: seats.map(function (x) { return x ? startPieces() : null; }),
+      rules: rr,
+      perkSkin: [null, null, null, null],
+      perkStep: [null, null, null, null],
+      perkCoin: [false, false, false, false],
+      perkBonusCoins: [0, 0, 0, 0],
+      perkRollFloor: [null, null, null, null],
+      perkRelocate: [null, null, null, null],
+      perkRelic: [null, null, null, null],
+      perkUnsafe: [],
+      perkSafeTiles: [],
+      perkOnceFired: [null, null, null, null],
+      perkEndureSpent: [null, null, null, null],
+      moveCount: 0,
       turn: players[0],
       phase: 'roll',        // 'roll' | 'move' | 'over'
       queue: [],            // die values waiting to be moved
@@ -136,6 +641,9 @@
       rng: (seed >>> 0) || 1,
       last: null
     };
+    if (Array.isArray(perks)) perks.forEach(function (p, s) { if (s < 4 && PERK_DEFS[p]) st.perkSkin[s] = p; });
+    // Passive endure: Sovereign pieces that start on the track (arrow mode) stand entrenched from the first turn.
+    for (var s0 = 0; s0 < 4; s0++) { var d0 = st.perkSkin[s0] && PERK_DEFS[st.perkSkin[s0]]; if (d0 && d0.endure && st.pieces[s0]) for (var i0 = 0; i0 < np; i0++) if (onTrack(st.pieces[s0][i0])) st.effects.push({ type: 'endure', seat: s0, piece: i0, knock: d0.endure.knock || 0, stun: !!d0.endure.stun }); }
     return st;
   }
 
@@ -152,15 +660,19 @@
     var out = [];
     for (var s = 0; s < 4; s++) {
       if (!st.pieces[s] || s === exceptSeat) continue;
-      for (var i = 0; i < PIECES; i++) { var p = st.pieces[s][i]; if (onTrack(p) && absOf(s, p) === abs) out.push({ seat: s, piece: i }); }
+      for (var i = 0; i < nPieces(st); i++) { var p = st.pieces[s][i]; if (onTrack(p) && absOf(s, p) === abs) out.push({ seat: s, piece: i }); }
     }
     return out;
   }
-  function countOwnAt(st, seat, abs) { var n = 0; for (var i = 0; i < PIECES; i++) { var p = st.pieces[seat][i]; if (onTrack(p) && absOf(seat, p) === abs) n++; } return n; }
+  function countOwnAt(st, seat, abs) { var n = 0; for (var i = 0; i < nPieces(st); i++) { var p = st.pieces[seat][i]; if (onTrack(p) && absOf(seat, p) === abs) n++; } return n; }
   /** Is there a block of another seat on track square abs (blocks rule on, 2+ tokens of one colour)? */
   function opponentBlockAt(st, seat, abs) {
     if (!st.rules.blocks) return false;
-    for (var o = 0; o < 4; o++) if (st.pieces[o] && o !== seat && countOwnAt(st, o, abs) >= 2) return true;
+    for (var o = 0; o < 4; o++) {
+      if (!st.pieces[o] || o === seat) continue;
+      if (st.mode === 'team' && teamOf(o) === teamOf(seat)) continue; // a partner never blocks you
+      if (countOwnAt(st, o, abs) >= 2) return true;
+    }
     return false;
   }
   function inBlock(st, seat, piece) {
@@ -169,8 +681,21 @@
   }
   /** Tokens that would be captured by `seat` landing on track square abs. */
   function capturesAt(st, seat, abs) {
-    if (st.rules.safeSquares && isSafeAbs(abs)) return [];
-    return tokensAt(st, abs, seat).filter(function (t) { return !isShielded(st, t.seat, t.piece); });
+    if (st.mode === 'friendly' || st.rules.noCapture) return [];
+    if (st.rules.safeSquares && isSafeSquare(st, abs)) return [];
+    var pierce = !!(perkOf(st, seat) && perkOf(st, seat).pierce); // David IV: capture through single-layer shields
+    return tokensAt(st, abs, seat).filter(function (t) {
+      if (!pierce) {
+        if (isShielded(st, t.seat, t.piece)) return false;
+        if (isVineShielded(st, t.seat, t.piece)) return false; // vine aura: shielded, and the attack reflects (see move())
+        if (hasEndure(st, t.seat, t.piece)) return false; // entrenched Sovereign: the strike is absorbed
+        if (isMutual(st, t.seat, t.piece)) return false; // Luarsab clash: no capture, both bounce (see move())
+        var tdef = perkOf(st, t.seat);
+        if (tdef && tdef.aegis && hasAllyWithin(st, t.seat, abs, 1, t.piece)) return false; // Giorgi VI: an adjacent ally guards the victim
+      }
+      if (st.mode === 'team' && teamOf(t.seat) === teamOf(seat)) return false; // partners are not captured
+      return true;
+    });
   }
 
   function stepFwd(p, enter) {
@@ -180,11 +705,53 @@
     if (p === CIRCLE) return 0;
     return p + 1;
   }
-  /** Squares visited moving `n` forward from p (null if it would overshoot home). */
-  function pathOf(p, n, enter) {
+  /** Exact 4-square forward path from an arrow square. Null if the jump cannot complete (overshoot home or block). No arrow chaining inside the jump. */
+  function arrowJumpPath(st, seat, fromArrow, enter) {
+    var path = [], c = fromArrow;
+    for (var k = 0; k < ARROW_JUMP; k++) {
+      c = stepFwd(c, enter);
+      if (c === null) return null;
+      if (onTrack(c) && opponentBlockAt(st, seat, absOf(seat, c))) return null;
+      path.push(c);
+    }
+    return path;
+  }
+  /** Squares visited moving `n` forward from p (null if it would overshoot home).
+   *  Arrow jump ONLY if the die move ENDS exactly on an arrow (passing over an arrow mid-path does nothing). */
+  function pathOf(p, n, enter, st, seat) {
     var out = [], c = p;
-    for (var k = 0; k < n; k++) { c = stepFwd(c, enter); if (c === null) return null; out.push(c); }
+    for (var k = 0; k < n; k++) {
+      c = stepFwd(c, enter); if (c === null) return null; out.push(c);
+    }
+    if (st && arrowsOn(st) && onTrack(c) && ARROW_SQUARES.indexOf(absOf(seat, c)) >= 0) {
+      var jump = arrowJumpPath(st, seat, c, enter);
+      if (jump) {
+        for (var j = 0; j < jump.length; j++) out.push(jump[j]);
+      }
+      // if jump blocked/overshoot: remain on the arrow (already last square of out)
+    }
     return out;
+  }
+  /** Captures: normal landing, or arrow-land + jump path when a jump was appended (path longer by ARROW_JUMP after an arrow). */
+  function capturesOnPath(st, seat, path) {
+    var caps = [], seen = {};
+    function add(abs) {
+      capturesAt(st, seat, abs).forEach(function (t) {
+        var id = t.seat + ':' + t.piece;
+        if (!seen[id]) { seen[id] = 1; caps.push(t); }
+      });
+    }
+    if (!path || !path.length) return caps;
+    if (st && arrowsOn(st) && path.length > ARROW_JUMP) {
+      var landIdx = path.length - 1 - ARROW_JUMP;
+      if (landIdx >= 0 && onTrack(path[landIdx]) && ARROW_SQUARES.indexOf(absOf(seat, path[landIdx])) >= 0) {
+        for (var j = landIdx; j < path.length; j++) if (onTrack(path[j])) add(absOf(seat, path[j]));
+        return caps;
+      }
+    }
+    var to = path[path.length - 1];
+    if (onTrack(to)) add(absOf(seat, to));
+    return caps;
   }
 
   /** Legal move for token `piece` of `seat` with die value v (or null). */
@@ -194,20 +761,34 @@
     if (p < 0) { if (v !== 6) return null; path = [0]; }
     else {
       var kg = st.lk && isKing(st, seat, piece);  // King's stride: +1 square when it fits
-      path = (kg && pathOf(p, v + 1, canEnter(st, seat))) || pathOf(p, v, canEnter(st, seat)); if (!path) return null; // exact roll needed to reach home
+      var sb = perkStepValue(st, seat, piece); // Sovereign step bonus: +N when it fits (else the plain die value)
+      var steps = v + (kg ? 1 : 0) + sb;
+      path = pathOf(p, steps, canEnter(st, seat), st, seat) || ((kg || sb) && pathOf(p, v, canEnter(st, seat), st, seat)); if (!path) return null; // exact roll needed to reach home
     }
     to = path[path.length - 1];
-    for (var k = 0; k < path.length; k++) if (onTrack(path[k]) && opponentBlockAt(st, seat, absOf(seat, path[k]))) return null; // blocks can't be passed or landed on
-    var caps = onTrack(to) ? capturesAt(st, seat, absOf(seat, to)) : [];
+    // Blocks can't be landed on; intermediate blocks can only be vaulted over (David VI).
+    var vault = !!(perkOf(st, seat) && perkOf(st, seat).vault);
+    for (var k = 0; k < path.length; k++) if (onTrack(path[k]) && opponentBlockAt(st, seat, absOf(seat, path[k]))) { if (k === path.length - 1 || !vault) return null; }
+    var caps = capturesOnPath(st, seat, path);
     var tile = tileAt(st, to, seat);
+    var dieLen = p < 0 ? 1 : v + ((st.lk && isKing(st, seat, piece)) ? 1 : 0) + perkStepValue(st, seat, piece);
+    var jumped = !!(st && arrowsOn(st) && path.length === (p < 0 ? 1 : dieLen) + ARROW_JUMP);
+    if (jumped) {
+      var landAt = path[path.length - 1 - ARROW_JUMP];
+      if (!(onTrack(landAt) && ARROW_SQUARES.indexOf(absOf(seat, landAt)) >= 0)) jumped = false;
+    }
+    var usedLen = jumped ? path.length - ARROW_JUMP : path.length;
+    var usedBonus = p >= 0 && perkStepActive(st, seat, piece) && usedLen === dieLen && dieLen > v;
     return { seat: seat, piece: piece, v: v, from: p, to: to, path: path, captures: caps, leave: p < 0, finish: to === HOME,
-      entersHomeColumn: p <= CIRCLE && to >= COL0 && to < HOME, tile: tile ? tile.kind : null, stride: p >= 0 && path.length === v + 1 };
+      entersHomeColumn: p <= CIRCLE && to >= COL0 && to < HOME, tile: tile ? tile.kind : null,
+      stride: !!(st.lk && isKing(st, seat, piece) && p >= 0 && usedLen === v + 1 + (usedBonus ? 1 : 0)),
+      perkStep: usedBonus, arrowJump: jumped };
   }
   /** Legal moves for `seat` with die value v. */
   function legalMoves(st, seat, v) {
     var out = [];
     if (!st.pieces[seat]) return out;
-    for (var i = 0; i < PIECES; i++) { var m = moveFor(st, seat, i, v); if (m) out.push(m); }
+    for (var i = 0; i < nPieces(st); i++) { var m = moveFor(st, seat, i, v); if (m) out.push(m); }
     return out;
   }
   /** All legal moves for the current player, one per (distinct queue value, token). */
@@ -228,7 +809,24 @@
   function progressOf(st, s) { return st.pieces[s].reduce(function (a, p) { return a + advance(p); }, 0); }
 
   /** Is the match over? Ends when one player is left, or when every human has finished (the rest are ranked by progress). */
+  function teamSeats(t) { return t === 0 ? [0, 2] : [1, 3]; }
+  function allHome(st, seat) { return !!(st.pieces[seat] && st.pieces[seat].length && st.pieces[seat].every(function (p) { return p === HOME; })); }
+  /** Team Ludo ends only when both partners of one team have every token home. Both winners share the win. */
+  function checkTeamOver(st) {
+    var win = allHome(st, 0) && allHome(st, 2) ? 0 : allHome(st, 1) && allHome(st, 3) ? 1 : -1;
+    if (win < 0) return false;
+    // Winners share the win and are listed first, even if an opponent finished their own tokens earlier.
+    function orderTeam(t) {
+      var out = st.ranking.filter(function (s) { return teamOf(s) === t; });
+      teamSeats(t).forEach(function (s) { if (out.indexOf(s) < 0) out.push(s); });
+      return out;
+    }
+    st.ranking = orderTeam(win).concat(orderTeam(1 - win));
+    st.phase = 'over'; st.moves = []; st.queue = [];
+    return true;
+  }
   function checkOver(st) {
+    if (st.mode === 'team') return checkTeamOver(st);
     var left = activeLeft(st);
     var humansLeft = left.filter(function (s) { return st.seats[s].type === 'human'; }).length;
     if (left.length <= 1 || (hasHuman(st) && humansLeft === 0)) {
@@ -286,10 +884,23 @@
     if (st.lk) st.lk.used = null;
     var raw = value || rollDie(st), v = raw;
     if (boost === 'double') v = raw * 2;
+    // George V floor: while the window holds, a roll below 3 counts as 3.
+    var floored = false;
+    if (Array.isArray(st.perkRollFloor) && st.perkRollFloor[seat] != null && st.turnCount <= st.perkRollFloor[seat] && v < 3) { v = 3; floored = true; }
+    // Archil II relic: an odd roll resurrects the pawn on its cross tile (now a permanent sanctuary).
+    var relic = null;
+    if (st.perkRelic && st.perkRelic[seat]) {
+      var rc = st.perkRelic[seat]; st.perkRelic[seat] = null;
+      if (v % 2 === 1) {
+        st.pieces[seat][rc.piece] = posFromAbs(seat, rc.abs);
+        if (!perkSafeArr(st).some(function (e) { return e.abs === rc.abs; })) perkSafeArr(st).push({ abs: rc.abs, until: null });
+        relic = { restored: true, piece: rc.piece, abs: rc.abs };
+      } else { relic = { restored: false, piece: rc.piece, abs: rc.abs }; }
+    }
     st.boost[seat] = null;
-    st.faces[seat] = raw; st.rolls++; st.stats[seat].rolls++;
+    st.faces[seat] = floored ? v : raw; st.rolls++; st.stats[seat].rolls++;
     if (raw === 6) { st.stats[seat].sixes++; if (!free) st.sixes++; }
-    var res = { seat: seat, raw: raw, value: v, doubled: boost === 'double', chosen: boost === 'choose', lucky6: free, forfeit: false, again: false, next: null };
+    var res = { seat: seat, raw: raw, value: v, doubled: boost === 'double', chosen: boost === 'choose', lucky6: free, forfeit: false, again: false, next: null, perkRollFloor: floored, relic: relic };
     if (raw === 6 && st.sixes >= MAX_SIXES) {
       st.last = { type: 'forfeit', seat: seat, lost: st.queue.slice() };
       res.forfeit = true; res.lost = st.queue.slice();
@@ -313,13 +924,15 @@
   function sendHome(st, byseat, t, bypiece) {
     var wasKing = isKing(st, t.seat, t.piece);
     st.pieces[t.seat][t.piece] = -1; clearEffects(st, t.seat, t.piece);
+    if (Array.isArray(st.perkStep) && Array.isArray(st.perkStep[t.seat])) st.perkStep[t.seat][t.piece] = 0; // a captured pawn loses its pending step bonus
+    perkEndureSpentArr(st, t.seat)[t.piece] = false; // a recaptured stand reforms when the pawn re-enters
     if (byseat != null) { st.stats[byseat].captures++; st.stats[t.seat].captured++; st.capd[byseat] = true; }
     if (st.lk) {
       st.lk.kills[t.seat][t.piece] = 0;
       if (byseat != null) {
         st.lk.revenge[t.seat] = true; st.lk.streak[t.seat] = 0; // Revenge Charge; Lucky Streak resets
         addCharge(st, byseat, 1);
-        if (wasKing) { st.lk.charge[byseat] = MAX_CHARGE; st.lk.kingFall = { by: byseat, seat: t.seat, piece: t.piece, at: st.turnCount }; }
+        if (wasKing) { addCharge(st, byseat, 2); st.lk.kingFall = { by: byseat, seat: t.seat, piece: t.piece, at: st.turnCount }; }
         if (bypiece != null) st.lk.kills[byseat][bypiece]++;
       }
     }
@@ -330,7 +943,7 @@
     var best = null, bd = Infinity;
     for (var o = 0; o < 4; o++) {
       if (!st.pieces[o] || o === seat || st.ranking.indexOf(o) >= 0) continue;
-      for (var i = 0; i < PIECES; i++) {
+      for (var i = 0; i < nPieces(st); i++) {
         var p = st.pieces[o][i]; if (!onTrack(p)) continue;
         var a = absOf(o, p), fwd = (a - abs + TRACK) % TRACK, back = (abs - a + TRACK) % TRACK;
         var d = dir > 0 ? fwd : dir < 0 ? back : Math.min(fwd, back);
@@ -345,15 +958,17 @@
   function eventTarget(st, ev, seat, piece) {
     var p = st.pieces[seat][piece], abs = absOf(seat, p);
     if (ev === 'freeze') return nearestRival(st, seat, abs, 12, 1, function (t) { return !isFrozen(st, t.seat, t.piece); });
-    if (ev === 'zap') return nearestRival(st, seat, abs, 3, 0, function (t) { return !(st.rules.safeSquares && isSafeAbs(t.abs)) && !isShielded(st, t.seat, t.piece) && !inBlock(st, t.seat, t.piece); });
+    if (ev === 'zap') return nearestRival(st, seat, abs, 3, 0, function (t) { return !(st.rules.safeSquares && isSafeSquare(st, t.abs)) && !isShielded(st, t.seat, t.piece) && !isVineShielded(st, t.seat, t.piece) && !inBlock(st, t.seat, t.piece); });
     if (ev === 'swap') return nearestRival(st, seat, abs, 26, 0, function (t) {
-      return !isShielded(st, t.seat, t.piece) && !inBlock(st, t.seat, t.piece) && posFromAbs(seat, t.abs) <= LAST_TRACK && posFromAbs(t.seat, abs) <= LAST_TRACK && st.pieces[t.seat][t.piece] <= LAST_TRACK;
+      return !isShielded(st, t.seat, t.piece) && !isVineShielded(st, t.seat, t.piece) && !inBlock(st, t.seat, t.piece) && posFromAbs(seat, t.abs) <= LAST_TRACK && posFromAbs(t.seat, abs) <= LAST_TRACK && st.pieces[t.seat][t.piece] <= LAST_TRACK;
     });
     return null;
   }
   function jumpDest(st, seat, piece, n) {
     var p = st.pieces[seat][piece], path = [], c = p, enter = canEnter(st, seat);
-    for (var k = 0; k < n; k++) { var nx = stepFwd(c, enter); if (nx === null) break; path.push(nx); c = nx; }
+    for (var k = 0; k < n; k++) {
+      var nx = stepFwd(c, enter); if (nx === null) break; path.push(nx); c = nx;
+    }
     while (path.length && onTrack(path[path.length - 1]) && opponentBlockAt(st, seat, absOf(seat, path[path.length - 1]))) path.pop();
     return path;
   }
@@ -422,13 +1037,92 @@
     if (!m) throw new Error('illegal move');
     var seat = st.turn;
     st.pieces[seat][piece] = m.to;
+    // Passive endure reforms on the track: a Sovereign stand is entrenched again after re-entering.
+    var mdef0 = perkOf(st, seat);
+    if (mdef0 && mdef0.endure && onTrack(m.to) && !hasEndure(st, seat, piece) && !perkEndureSpent(st, seat, piece)) st.effects.push({ type: 'endure', seat: seat, piece: piece, knock: mdef0.endure.knock || 0, stun: !!mdef0.endure.stun });
+    st.moveCount = (st.moveCount || 0) + 1;
     removeQueueValue(st, m.v);
     var kingCaps = m.captures.filter(function (t) { return isKing(st, t.seat, t.piece); });
-    m.captures.forEach(function (t) { sendHome(st, seat, t, piece); });
+    // Defender-side triggers run as each victim is sent home (relocate, ally-captured rally, reciprocal kill).
+    var perkDefender = null, perkRelocated = [];
+    m.captures.forEach(function (t) {
+      var victimAbs = absOf(t.seat, st.pieces[t.seat][t.piece]); // read before sendHome clears the square
+      sendHome(st, seat, t, piece);
+      if (Array.isArray(st.perkRelocate) && st.perkRelocate[t.seat] != null && st.turnCount <= st.perkRelocate[t.seat]) {
+        var star = nearestStarAbs(victimAbs);
+        st.pieces[t.seat][t.piece] = posFromAbs(t.seat, star);
+        perkRelocated.push({ seat: t.seat, piece: t.piece, to: star });
+      }
+      var d = applyAllyCapturedPerk(st, t.seat, t.piece, victimAbs, { seat: seat, piece: piece });
+      if (d) perkDefender = d;
+    });
     if (m.captures.length && st.rules.bonusOnCapture) st.bonus++;
     if (m.finish) { st.stats[seat].home++; clearEffects(st, seat, piece); if (st.rules.bonusOnHome) st.bonus++; }
+    // Sovereign perk hooks (all no-ops when the seat has no perk skin equipped).
+    // Firing order: vine reflect, endure absorb, mutual clash, star, land, capture,
+    // six, corner, divider, home-approach, high/low roll, proximity, approach, home.
+    var perksFired = [], perkKnock = null, perkMutual = null;
+    if (m.perkStep) perkStepArr(st, seat)[piece] = 0; // step bonus spent on this move
+    if (!m.finish && onTrack(m.to)) {
+      var landAbs = absOf(seat, m.to);
+      var reflectFired = false;
+      var vines = vineReflectTargets(st, seat, landAbs);
+      if (vines.length) {
+        // The attack reflects off the golden vine aura: the attacker goes home instead.
+        sendHome(st, vines[0].seat, { seat: seat, piece: piece }, vines[0].piece);
+        perksFired.push({ id: 'demetrius', trigger: 'reflect', banner: PERK_DEFS.demetrius.banner, reflect: { by: vines[0] } });
+        reflectFired = true;
+      }
+      // Entrenched enemies absorb the strike (safe squares never trigger combat).
+      if (!reflectFired && st.pieces[seat][piece] === m.to && !(st.rules.safeSquares && isSafeSquare(st, landAbs))) {
+        var endures = endureTargets(st, seat, landAbs);
+        if (endures.length) {
+          var maxKnock = 0, stunHit = false, eowner = null;
+          endures.forEach(function (t) { var e = endureEffect(st, t.seat, t.piece); if (e) { if (e.knock) maxKnock = Math.max(maxKnock, e.knock); if (e.stun) stunHit = true; if (!eowner) eowner = t; } consumeEndure(st, t.seat, t.piece); markEndureSpent(st, t.seat, t.piece); });
+          if (maxKnock > 0) perkKnock = knockBack(st, seat, piece, maxKnock);
+          if (stunHit && onTrack(st.pieces[seat][piece])) st.effects.push({ type: 'freeze', seat: seat, piece: piece, at: st.turnCount });
+          if (eowner) { var edef = perkOf(st, eowner.seat); perksFired.push({ id: edef ? edef.id : null, trigger: 'endure', banner: edef ? edef.banner : 'ENDURE', endure: { by: eowner, knock: maxKnock, stun: stunHit } }); }
+        }
+      }
+      // Mutual clash: both pieces bounce back 1, no capture, no bonus roll.
+      if (!reflectFired && st.pieces[seat][piece] === m.to && !(st.rules.safeSquares && isSafeSquare(st, landAbs))) {
+        var mutuals = mutualTargets(st, seat, landAbs);
+        if (mutuals.length) {
+          var mb = knockBack(st, seat, piece, 1);
+          var md = knockBack(st, mutuals[0].seat, mutuals[0].piece, 1);
+          perkMutual = { attacker: mb, defender: md, by: mutuals[0] };
+          var mdef = perkOf(st, mutuals[0].seat);
+          perksFired.push({ id: mdef ? mdef.id : null, trigger: 'mutual', banner: mdef ? mdef.banner : 'MUTUAL CLASH', mutual: perkMutual });
+        }
+      }
+      if (!reflectFired) {
+        var fired;
+        if (STAR_SQUARES.indexOf(landAbs) >= 0) { fired = applyStarPerk(st, seat, piece, landAbs); if (fired) perksFired.push(fired); }
+        fired = applyTrigger(st, seat, piece, landAbs, 'onLand'); if (fired) perksFired.push(fired);
+        if (m.captures.length) { fired = applyCapturePerk(st, seat, piece, landAbs); if (fired) perksFired.push(fired); }
+        if (m.v === 6) { fired = applyTrigger(st, seat, piece, landAbs, 'onSix'); if (fired) perksFired.push(fired); }
+        if (START_SQUARES.indexOf(landAbs) >= 0) { fired = applyTrigger(st, seat, piece, landAbs, 'onCorner'); if (fired) perksFired.push(fired); }
+        if (DIVIDER_SQUARES.indexOf(landAbs) >= 0) { fired = applyTrigger(st, seat, piece, landAbs, 'onDivider'); if (fired) perksFired.push(fired); }
+        if (m.to >= 49 && m.to <= 51) { fired = applyTrigger(st, seat, piece, landAbs, 'onHomeApproach'); if (fired) perksFired.push(fired); }
+        if (m.v >= 5) { fired = applyTrigger(st, seat, piece, landAbs, 'onHighRoll', { v: m.v }); if (fired) perksFired.push(fired); }
+        if (m.v <= 2) { fired = applyTrigger(st, seat, piece, landAbs, 'onLowRoll', { v: m.v }); if (fired) perksFired.push(fired); }
+        fired = applyTrigger(st, seat, piece, landAbs, 'onProximity'); if (fired) perksFired.push(fired);
+        // Approach: enemy Sovereign pieces near the landing square react to the bypass.
+        for (var s = 0; s < 4; s++) {
+          if (s === seat || !st.pieces[s]) continue;
+          var adef = perkOf(st, s);
+          if (!adef || !adef.onApproach) continue;
+          var best = -1, bestD = 99;
+          for (var i = 0; i < nPieces(st); i++) { var ap = st.pieces[s][i]; if (!onTrack(ap)) continue; var dd = circDistAbs(absOf(s, ap), landAbs); if (dd >= 1 && dd <= 3 && dd < bestD) { bestD = dd; best = i; } }
+          if (best >= 0) { fired = applyTrigger(st, s, best, landAbs, 'onApproach', { moverSeat: seat, moverPiece: piece }); if (fired) perksFired.push(fired); }
+        }
+      }
+    }
+    if (m.finish) { var hp = applyTrigger(st, seat, piece, null, 'onHome'); if (hp) perksFired.push(hp); }
+    var perk = perksFired.length ? perksFired[0] : null;
     var res = { seat: seat, piece: piece, v: m.v, from: m.from, to: m.to, path: m.path, captures: m.captures, finish: m.finish, event: null, finishedPlayer: false, over: false, next: null,
-      stride: !!m.stride, crowned: null, kingCaptured: kingCaps.length > 0 };
+      stride: !!m.stride, crowned: null, kingCaptured: kingCaps.length > 0, perk: perk, perks: perksFired, perkDefender: perkDefender, perkRelocated: perkRelocated, perkKnock: perkKnock, perkMutual: perkMutual, perkStep: !!m.perkStep,
+      leave: !!m.leave, entersHomeColumn: !!m.entersHomeColumn, arrowJump: !!m.arrowJump };
     if (st.lk && m.captures.length && checkKing(st, seat, piece)) res.crowned = { seat: seat, piece: piece };
     var tile = !m.finish ? tileAt(st, m.to, seat) : null;
     if (tile) res.event = st.mode === 'lucky' ? luckyActivate(st, tile, seat, piece, forcedEvent) : applyEvent(st, tile, seat, piece, forcedEvent);
@@ -509,13 +1203,13 @@
     return false;
   }
   function kingOf(st, seat, piece) { if (!st.lk) return null; for (var i = 0; i < st.lk.kings.length; i++) { var k = st.lk.kings[i]; if (k.seat === seat && k.piece === piece) return k; } return null; }
-  /** Immune to Chaos effects (shielded tokens and Kings). */
-  function immune(st, seat, piece) { return isShielded(st, seat, piece) || isKing(st, seat, piece); }
+  /** Immune to Chaos effects (shielded tokens, vine-shielded tokens and Kings). */
+  function immune(st, seat, piece) { return isShielded(st, seat, piece) || isVineShielded(st, seat, piece) || isKing(st, seat, piece); }
   function onMainTrack(p) { return p >= 0 && (p <= LAST_TRACK || p === CIRCLE); }
   /** Comeback level 0..2 from the progress gap to the leader (capped). */
   function comebackLevel(st, seat) {
     var lead = 0; activeLeft(st).forEach(function (s) { lead = Math.max(lead, progressOf(st, s)); });
-    var gap = (lead - progressOf(st, seat)) / (PIECES * 58);
+    var gap = (lead - progressOf(st, seat)) / (nPieces(st) * 58);
     return gap >= 0.3 ? 2 : gap >= 0.15 ? 1 : 0;
   }
   function addCharge(st, seat, n) { st.lk.charge[seat] = Math.min(MAX_CHARGE, st.lk.charge[seat] + n); }
@@ -564,7 +1258,7 @@
     var a = absOf(seat, st.pieces[seat][piece]), out = [];
     for (var s = 0; s < 4; s++) {
       if (!st.pieces[s]) continue;
-      for (var i = 0; i < PIECES; i++) {
+      for (var i = 0; i < nPieces(st); i++) {
         if (s === seat && i === piece) continue;
         var p = st.pieces[s][i]; if (!onMainTrack(p) || p === 0) continue;
         var b = absOf(s, p);
@@ -586,7 +1280,7 @@
   }
   function escapeTarget(st, seat) {
     var best = null, bs = -Infinity;
-    for (var i = 0; i < PIECES; i++) {
+    for (var i = 0; i < nPieces(st); i++) {
       var p = st.pieces[seat][i]; if (p < 0 || p > LAST_TRACK || isFrozen(st, seat, i)) continue;
       if (isSafeAbs(absOf(seat, p))) continue;
       for (var d = 1; d <= 8 && p + d <= LAST_TRACK; d++) {
@@ -643,8 +1337,9 @@
     var kind = danger ? (fo.kind || (rngNext(st) < 0.5 ? 'boost' : 'chaos')) : tile.kind;
     tile.until = st.turnCount + 2 * activeLeft(st).length; // inactive for 2 rounds
     st.stats[seat].events++;
-    // Lucky Charge: +1 per activation, +1 on a Danger tile, +1 at the top Lucky Streak, +1 when far behind (comeback)
-    var gain = 1 + (danger ? 1 : 0) + (lk.streak[seat] >= MAX_STREAK ? 1 : 0) + (comebackLevel(st, seat) >= 2 ? 1 : 0);
+    // Lucky Charge: +1 per activation, +1 on a Danger tile, +1 when far behind. Capped at 2 so one spin cannot fill Mega.
+    var gain = 1 + (danger ? 1 : 0) + (comebackLevel(st, seat) >= 2 ? 1 : 0);
+    if (gain > 2) gain = 2;
     if (lk.tg) gain = 0; // charge from tiles: once per turn (captures still add +1 each)
     lk.tg = true;
     addCharge(st, seat, gain);
@@ -741,7 +1436,7 @@
     var me = progressOf(st, seat) * 2, riv = 0, n = 0;
     st.players.forEach(function (o) { if (o !== seat && st.ranking.indexOf(o) < 0) { riv += progressOf(st, o); n++; } });
     var sc = me - (n ? riv / n : 0) * 1.2;
-    for (var i = 0; i < PIECES; i++) {
+    for (var i = 0; i < nPieces(st); i++) {
       var p = st.pieces[seat][i];
       if (p >= 0 && p <= LAST_TRACK && !immune(st, seat, i)) sc -= threatsTo(st, seat, absOf(seat, p)) * (6 + p * 0.35);
     }
@@ -790,7 +1485,7 @@
   // ---- Mega Wheel (5/5 charge, activated manually before a roll) ----
   function rocketPick(st, seat) {
     var best = null, bs = -Infinity;
-    for (var i = 0; i < PIECES; i++) {
+    for (var i = 0; i < nPieces(st); i++) {
       var p = st.pieces[seat][i]; if (p < 0 || p === HOME || isFrozen(st, seat, i)) continue;
       var path = jumpDest(st, seat, i, 8); if (!path.length) continue;
       var to = path[path.length - 1];
@@ -802,10 +1497,10 @@
   }
   function stormTargets(st, seat) {
     var mine = [], out = [];
-    for (var i = 0; i < PIECES; i++) { var p = st.pieces[seat][i]; if (onMainTrack(p)) mine.push(absOf(seat, p)); }
+    for (var i = 0; i < nPieces(st); i++) { var p = st.pieces[seat][i]; if (onMainTrack(p)) mine.push(absOf(seat, p)); }
     for (var o = 0; o < 4; o++) {
       if (!st.pieces[o] || o === seat) continue;
-      for (var j = 0; j < PIECES; j++) {
+      for (var j = 0; j < nPieces(st); j++) {
         var q = st.pieces[o][j]; if (!onMainTrack(q) || q === 0) continue;
         var b = absOf(o, q);
         if (safeHere(st, b) || immune(st, o, j)) continue;
@@ -816,7 +1511,7 @@
   }
   function crownPick(st, seat) {
     var best = -1, bp = -1;
-    for (var i = 0; i < PIECES; i++) { var p = st.pieces[seat][i]; if (onMainTrack(p) && !isKing(st, seat, i) && advance(p) > bp) { bp = advance(p); best = i; } }
+    for (var i = 0; i < nPieces(st); i++) { var p = st.pieces[seat][i]; if (onMainTrack(p) && !isKing(st, seat, i) && advance(p) > bp) { bp = advance(p); best = i; } }
     return best;
   }
   function megaValid(st, seat, ev) {
@@ -842,7 +1537,7 @@
     switch (ev) {
       case 'rocket': var r = rocketPick(st, seat); out.piece = r.piece; jumpCapture(st, seat, r.piece, r.path, out); break;
       case 'free':
-        for (i = 0; i < PIECES; i++) if (st.pieces[seat][i] < 0) break;
+        for (i = 0; i < nPieces(st); i++) if (st.pieces[seat][i] < 0) break;
         out.piece = i; jumpCapture(st, seat, i, [0], out); break;
       case 'guard': st.pieces[seat].forEach(function (p, k) { if (onMainTrack(p) && !isShielded(st, seat, k)) { st.effects.push({ type: 'shield', seat: seat, piece: k, at: st.turnCount }); out.moves.push({ seat: seat, piece: k, from: p, to: p, shield: true }); } }); break;
       case 'turn2': st.bonus += 2; break;
@@ -878,7 +1573,7 @@
     var n = 0, star = st.rules.rollStyle === 'star';
     for (var o = 0; o < 4; o++) {
       if (!st.pieces[o] || o === seat || st.ranking.indexOf(o) >= 0) continue;
-      for (var i = 0; i < PIECES; i++) {
+      for (var i = 0; i < nPieces(st); i++) {
         var p = st.pieces[o][i];
         if (isFrozen(st, o, i)) continue;
         if (p >= 0 && p <= LAST_TRACK) {
@@ -919,7 +1614,7 @@
       var t = shielded || formsBlock ? 0 : threatsTo(st, seat, a);
       // chase value: rival tokens 1..6 ahead that we could hit next roll
       var chase = 0;
-      for (var o = 0; o < 4; o++) { if (!st.pieces[o] || o === seat) continue; for (var i = 0; i < PIECES; i++) { var p = st.pieces[o][i]; if (!onTrack(p)) continue; var d = (absOf(o, p) - a + TRACK) % TRACK; if (d >= 1 && d <= 6 && !(st.rules.safeSquares && isSafeAbs(absOf(o, p))) && m.to + d <= LAST_TRACK) chase++; } }
+      for (var o = 0; o < 4; o++) { if (!st.pieces[o] || o === seat) continue; for (var i = 0; i < nPieces(st); i++) { var p = st.pieces[o][i]; if (!onTrack(p)) continue; var d = (absOf(o, p) - a + TRACK) % TRACK; if (d >= 1 && d <= 6 && !(st.rules.safeSquares && isSafeAbs(absOf(o, p))) && m.to + d <= LAST_TRACK) chase++; } }
       st.pieces[seat][m.piece] = old;
       m.captures.forEach(function (c, k) { st.pieces[c.seat][c.piece] = saved[k]; });
       if (t > 0) sc -= (40 + m.to * 0.9) * Math.min(t, 2.5);
@@ -952,9 +1647,9 @@
     return sc;
   }
   function scoreMove(st, m, level) { return level === 'hard' ? evalHard(st, m) : evalMedium(st, m); }
-  /** Pick a move { piece, v } for the current AI player. */
-  function chooseMove(st, level, rnd) {
-    var moves = st.moves;
+  /** Pick a move { piece, v } for the current AI player. Optional `pool` limits the candidate moves. */
+  function chooseMove(st, level, rnd, pool) {
+    var moves = pool || st.moves;
     if (!moves.length) return null;
     var r = rnd || function () { return rngNext(st); };
     if (moves.length === 1) return { piece: moves[0].piece, v: moves[0].v };
@@ -967,6 +1662,20 @@
     var best = null, bs = -Infinity;
     moves.forEach(function (m) { var v = scoreMove(st, m, level) + r() * (level === 'hard' ? 0.01 : 6); if (v > bs) { bs = v; best = m; } });
     return { piece: best.piece, v: best.v };
+  }
+  /**
+   * Offline human decision timeout — prefer kill (any die), else open from yard with a 6,
+   * else the hard AI heuristic. Used by the 4-second move countdown auto-play.
+   */
+  function bestAutoMove(st, level, rnd) {
+    var moves = st.moves;
+    if (!moves || !moves.length) return null;
+    var lv = level || 'hard';
+    var kills = moves.filter(function (m) { return m.captures && m.captures.length; });
+    if (kills.length) return chooseMove(st, lv, rnd, kills);
+    var leaves = moves.filter(function (m) { return m.leave && m.v === 6; });
+    if (leaves.length) return chooseMove(st, lv, rnd, leaves);
+    return chooseMove(st, lv, rnd);
   }
   /** Pick-a-number event: which value (1..6) should the AI take? */
   function chooseDieValue(st, seat, level) {
@@ -1021,14 +1730,16 @@
   function clone(st) { return JSON.parse(JSON.stringify(st)); }
 
   return {
-    TRACK: TRACK, LAST_TRACK: LAST_TRACK, CIRCLE: CIRCLE, COL0: COL0, HOME: HOME, START_SQUARES: START_SQUARES, STAR_SQUARES: STAR_SQUARES,
+    TRACK: TRACK, LAST_TRACK: LAST_TRACK, CIRCLE: CIRCLE, COL0: COL0, HOME: HOME, PIECES: PIECES, START_SQUARES: START_SQUARES, STAR_SQUARES: STAR_SQUARES, ARROW_SQUARES: ARROW_SQUARES, ARROW_JUMP: ARROW_JUMP, ARROW_DANGER: ARROW_DANGER, ARROW_DANGER_SQUARES: ARROW_DANGER_SQUARES,
     DEFAULT_RULES: DEFAULT_RULES, LEVELS: LEVELS, MODES: MODES, BOOST_TILES: BOOST_TILES, CHAOS_TILES: CHAOS_TILES, WHEELS: WHEELS, EVENT_INFO: EVENT_INFO,
     TRACK_CELLS: TRACK_CELLS, HOME_COLS: HOME_COLS, BASE_SPOTS: BASE_SPOTS, HOME_SPOTS: HOME_SPOTS, rot: rot,
     cellOf: cellOf, absOf: absOf, posFromAbs: posFromAbs, onTrack: onTrack, isSafeAbs: isSafeAbs, advance: advance, rngNext: rngNext, rollDie: rollDie,
-    normRules: normRules, newGame: newGame, legalMoves: legalMoves, queueMoves: queueMoves, moveFor: moveFor, pathOf: pathOf, roll: roll, move: move, mustChoose: mustChoose,
+    normRules: normRules, newGame: newGame, nPieces: nPieces, teamOf: teamOf, partnerOf: partnerOf, arrowsOn: arrowsOn, legalMoves: legalMoves, queueMoves: queueMoves, moveFor: moveFor, pathOf: pathOf, roll: roll, move: move, mustChoose: mustChoose,
     nextTurn: nextTurn, activeLeft: activeLeft, progressOf: progressOf, canEnter: canEnter, isShielded: isShielded, isFrozen: isFrozen, opponentBlockAt: opponentBlockAt,
+    PERK_DEFS: PERK_DEFS, perkOf: perkOf, setPerkSkin: setPerkSkin, isVineShielded: isVineShielded, coinMultiplier: coinMultiplier, perkStepActive: perkStepActive,
+    perkStepValue: perkStepValue, perkBonusTotal: perkBonusTotal, isSafeSquare: isSafeSquare, nearestStarAbs: nearestStarAbs, DIVIDER_SQUARES: DIVIDER_SQUARES,
     tileAt: tileAt, applyEvent: applyEvent, eventValid: eventValid, eventTarget: eventTarget,
-    threatsTo: threatsTo, evalHard: evalHard, chooseMove: chooseMove, chooseDieValue: chooseDieValue, distinctMoves: distinctMoves,
+    threatsTo: threatsTo, evalHard: evalHard, chooseMove: chooseMove, bestAutoMove: bestAutoMove, chooseDieValue: chooseDieValue, distinctMoves: distinctMoves,
     coinsFor: coinsFor, xpFor: xpFor, levelFromXp: levelFromXp, simulate: simulate, clone: clone, aiStep: aiStep, continueTurn: continueTurn,
     // Lucky Chaos Ludo
     LUCKY_BOOST: LUCKY_BOOST, LUCKY_CHAOS: LUCKY_CHAOS, DANGER_TILES: DANGER_TILES, LWHEELS: LWHEELS, POWERS: POWERS, MAX_CHARGE: MAX_CHARGE, MAX_POWERS: MAX_POWERS,
