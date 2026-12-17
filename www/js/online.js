@@ -1588,6 +1588,9 @@
     nextClassicRoomButton.disabled = true;
     var record = room && room.matchState;
     var show = !!(room && (room.status === 'active' || room.status === 'completed') && record && record.state);
+    if (window.OnlineClassicStandings) {
+      window.OnlineClassicStandings.render($('online-classic-standings'), show && room.mode !== 'ludo_chess' ? record.state : null, room ? room.roster : [], currentUser && currentUser.id);
+    }
     panel.classList.toggle('hidden', !show);
     $('online-classic-resume-actions').classList.add('hidden');
     if (!show) {
