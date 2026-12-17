@@ -1,6 +1,6 @@
 {
   "name": "offline-ludo",
-  "version": "1.9.2",
+  "version": "1.9.3",
   "description": "Crossfour: offline, pass-and-play, local Wi-Fi Ludo, daily rewards and online rooms with a Capacitor Android build and AdMob.",
   "private": true,
   "license": "MIT",
