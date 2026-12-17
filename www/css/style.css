@@ -1297,6 +1297,10 @@ body.light .theme-card, body.light .theme-preview-card { border-color: rgba(77,1
 .online-room-roster small, .online-history-list small { color: var(--muted); font-size: 10px; text-align: right; }
 .online-history-list li { align-items: flex-start; flex-direction: column; }
 .online-history-list small { text-align: left; }
+.online-history-outcome { display: inline-flex; align-items: center; width: fit-content; max-width: 100%; padding: 3px 8px; border-radius: 999px; color: var(--muted); background: rgba(255,255,255,.055); font-size: 10px; font-weight: 750; line-height: 1.3; }
+.online-history-outcome[data-outcome="win"] { color: #86e2b3; background: rgba(115,224,176,.12); }
+.online-history-outcome[data-outcome="loss"] { color: #f2b6aa; background: rgba(229,126,112,.11); }
+.online-history-outcome[data-outcome="live"] { color: #9ad9ff; background: rgba(105,205,255,.1); }
 .online-history-load-more { display: block; width: 100%; margin-top: 10px; }
 .online-history-more-status { margin: 8px 0 0; color: var(--muted); font-size: 10px; text-align: center; }
 .online-mode-note { margin: 6px 1px 10px; font-size: 11px !important; }
@@ -1321,6 +1325,12 @@ body.light .theme-card, body.light .theme-preview-card { border-color: rgba(77,1
 .online-match-moves { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-top: 9px; color: var(--muted); font-size: 11px; }
 .online-match-moves button { min-height: 38px; padding: 6px; font-size: 10px; }
 .online-match-panel > .online-mode-note { margin-bottom: 0; }
+.online-classic-accessible-controls { width: min(calc(100% - 20px), 620px); margin: 8px auto 12px; padding: 11px 12px; border: 1px solid rgba(115,224,176,.26); border-radius: 12px; background: rgba(14,25,28,.94); }
+.online-classic-accessible-controls h2 { margin: 0 0 5px; color: var(--ink); font-size: 14px; }
+.online-classic-accessible-controls p { margin: 4px 0 8px; color: var(--muted); font-size: 11px; line-height: 1.45; }
+.online-classic-accessible-controls [role="status"] { color: var(--ink); }
+.online-classic-accessible-actions { display: flex; flex-wrap: wrap; gap: 7px; }
+.online-classic-accessible-actions button { min-height: 42px; padding: 8px 12px; font-size: 12px; }
 @media (max-width: 370px) {
   .online-screen { padding-inline: 10px; }
   .online-card { padding: 12px; }
@@ -1894,6 +1904,9 @@ body.light .online-room-card { border-color: rgba(31,96,160,.26); background: rg
 body.light .online-room-connection { color: var(--lt-link) !important; background: rgba(31,96,160,.08); }
 body.light .online-room-connection[data-state="reconnecting"] { color: var(--lt-warn) !important; background: rgba(244,183,64,.14); }
 body.light .online-room-connection[data-state="ended"] { color: #11744f !important; background: rgba(24,160,116,.1); }
+body.light .online-history-outcome[data-outcome="win"] { color: #11744f; background: rgba(24,160,116,.1); }
+body.light .online-history-outcome[data-outcome="loss"] { color: #b42318; background: rgba(180,35,24,.08); }
+body.light .online-history-outcome[data-outcome="live"] { color: #1f6aa5; background: rgba(31,106,165,.09); }
 /* The dedicated online Ludo Chess surface is always dark: give it dark tokens on light skins too. */
 body.light .online-chess-screen { --ink: #eef1f5; --muted: #9ba6b0; --surface: rgba(255,255,255,.05); --surface-edge: rgba(255,255,255,.1); }
 body.light .online-chess-screen .btn:not(.primary):not(.rewarded-btn) { background: rgba(255,255,255,.06); border-color: rgba(255,255,255,.14); box-shadow: none; }

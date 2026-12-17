@@ -374,6 +374,12 @@ async function testWaitingRoomRestoration(page) {
                   return Promise.resolve({ data: null, error: { message: 'Reconnect grace has not expired', code: '55000' } });
                 }
                 const abandoned = (match.state.abandoned || []).concat(Number(grace.seat));
+                // The authoritative RPC clears the expired member's
+                // disconnected_at; model that so the multi-seat scheduler
+                // does not retry an already-expired seat.
+                state.tables.room_members.forEach(member => {
+                  if (member.room_id === args.p_room_id && Number(member.seat) === Number(grace.seat)) member.disconnected_at = null;
+                });
                 const nextState = Object.assign({}, match.state, { grace: null, abandoned: Array.from(new Set(abandoned)) });
                 const activeSeats = (nextState.players || []).filter(seat => !nextState.abandoned.includes(Number(seat)) && !(nextState.ranking || []).includes(Number(seat)));
                 if (activeSeats.length < 2) {
@@ -680,7 +686,7 @@ async function testWaitingRoomRestoration(page) {
     }
     await page.click('#online-start-room');
       await page.waitForFunction(() => document.querySelector('#online-room-status').textContent.includes('validated by the server'));
-    await page.waitForFunction(() => document.querySelector('#online-history-list').textContent.includes('Classic · active'));
+    await page.waitForFunction(() => document.querySelector('#online-history-list').textContent.includes('Classic · Active'));
       await page.waitForFunction(() => !document.querySelector('#online-match-panel').classList.contains('hidden') && document.querySelector('#online-match-version').textContent === 'Version 0');
     const recoveryRpcStart = await page.evaluate(() => window.__mockBackend.rpcCalls.length);
     await page.evaluate(() => {
@@ -713,11 +719,19 @@ async function testWaitingRoomRestoration(page) {
       await page.evaluate(() => {
         const backend = window.__mockBackend;
         const match = backend.tables.match_states.find(row => row.room_id === 'host-room');
+        const graceUntil = Date.now() + 400;
         match.state = Object.assign({}, match.state, {
           players: [0, 1, 2],
           pieces: [match.state.pieces[0], match.state.pieces[1], [-1, -1, -1, -1], null],
-          grace: { seat: 1, until: Date.now() + 400 },
+          grace: { seat: 1, until: graceUntil },
           abandoned: []
+        });
+        // Server sets room_members.disconnected_at per seat (20s window);
+        // the multi-seat scheduler reads that, not only state.grace.
+        backend.tables.room_members.forEach(member => {
+          if (member.room_id === 'host-room' && Number(member.seat) === 1) {
+            member.disconnected_at = new Date(graceUntil - 20000).toISOString();
+          }
         });
         backend.emit('match_states', { event: 'UPDATE', new: match });
       });
@@ -998,11 +1012,11 @@ async function testWaitingRoomRestoration(page) {
       redKing: document.querySelector('#online-chess-board [data-square="60"] .online-chess-piece').classList.contains('red-piece'),
       blueRole: document.querySelector('#online-chess-blue-role').textContent
     }));
-    assert.match(blueOrientation.label, /Red side at bottom/);
-    assert.deepEqual(blueOrientation.top, [0, 1, 2, 3, 4, 5, 6, 7], 'Blue sees the same standard rank-8-at-top board orientation');
-    assert.deepEqual(blueOrientation.bottom, [56, 57, 58, 59, 60, 61, 62, 63], 'Blue sees the Red home rank at the bottom of the board');
+    assert.match(blueOrientation.label, /Blue side at bottom/);
+    assert.deepEqual(blueOrientation.top, [63, 62, 61, 60, 59, 58, 57, 56], 'Blue sees the board rotated so the Red home rank is at the top');
+    assert.deepEqual(blueOrientation.bottom, [7, 6, 5, 4, 3, 2, 1, 0], 'Blue sees their own home rank at the bottom of the board');
     assert.equal(blueOrientation.blue, true, 'the Blue pawn remains correctly colored on h2');
-    assert.equal(blueOrientation.redKing, true, 'the Red king remains correctly colored at the bottom');
+    assert.equal(blueOrientation.redKing, true, 'the Red king remains correctly colored at the top');
     assert.match(blueOrientation.blueRole, /Blue pieces · you/);
     await page.click('#online-chess-board [data-square="55"]');
     await page.waitForSelector('#online-chess-board [data-square="63"].is-legal');

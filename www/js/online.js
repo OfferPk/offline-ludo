@@ -36,10 +36,13 @@
   var createRoomInFlight = false;
   var roomRestoreSequence = 0;
   var roomRestorePromise = null;
+  var multiGraceExpiryTimer = null;
+  var multiGraceExpiryKey = '';
+  var multiGraceExpiryInFlightKey = '';
+  var multiGraceRetryKey = '';
+  var multiGraceRetryAt = 0;
   var roomRestoreUserId = '';
   var roomRestoreRoomId = '';
-  var graceExpiryTimer = null;
-  var graceExpiryKey = '';
   var walletChannel = null;
   var profileChannel = null;
   var historyChannel = null;
@@ -230,50 +233,93 @@
   function removeRealtimeChannel(channel) {
     if (client && channel) client.removeChannel(channel);
   }
-  function clearGraceExpiryTimer() {
-    if (graceExpiryTimer) window.clearTimeout(graceExpiryTimer);
-    graceExpiryTimer = null;
-    graceExpiryKey = '';
+  function clearMultiGraceExpiry() {
+    if (multiGraceExpiryTimer) window.clearTimeout(multiGraceExpiryTimer);
+    multiGraceExpiryTimer = null;
+    multiGraceExpiryKey = '';
+    multiGraceRetryKey = '';
+    multiGraceRetryAt = 0;
   }
-  function scheduleGraceExpiry(roomId, state) {
-    var grace = state && state.grace;
-    var seat = Number(grace && grace.seat);
-    var until = Number(grace && grace.until);
-    if (!roomId || !grace || !Number.isInteger(seat) || !Number.isFinite(until) || until <= 0 || state.phase === 'over') {
-      clearGraceExpiryTimer();
+  function earliestDisconnectedRoomMember(room) {
+    var earliest = null;
+    (room && Array.isArray(room.roster) ? room.roster : []).forEach(function (member) {
+      if (!member || !member.disconnected_at) return;
+      var disconnectedAt = Date.parse(member.disconnected_at);
+      var seat = Number(member.seat);
+      if (!Number.isInteger(seat) || !Number.isFinite(disconnectedAt)) return;
+      var candidate = { seat: seat, disconnectedAt: disconnectedAt, until: disconnectedAt + 20000 };
+      if (!earliest || candidate.until < earliest.until) earliest = candidate;
+    });
+    return earliest;
+  }
+  function scheduleMultiSeatGraceExpiry(room) {
+    var state = room && room.matchState && room.matchState.state;
+    if (!room || room.id !== currentRoomId || room.mode !== 'classic' || room.status !== 'active' ||
+        !currentUser || !state || state.phase === 'over' || roomConnectionState === 'ended') {
+      clearMultiGraceExpiry();
       return;
     }
-    var key = roomId + ':' + seat + ':' + until;
-    if (key === graceExpiryKey) return;
-    clearGraceExpiryTimer();
-    graceExpiryKey = key;
+    var disconnected = earliestDisconnectedRoomMember(room);
+    if (!disconnected) {
+      clearMultiGraceExpiry();
+      return;
+    }
+    var key = room.id + ':' + disconnected.seat + ':' + disconnected.disconnectedAt;
+    if (key === multiGraceExpiryKey && (multiGraceExpiryTimer || multiGraceExpiryInFlightKey === key)) return;
+    if (multiGraceExpiryTimer) window.clearTimeout(multiGraceExpiryTimer);
+    multiGraceExpiryTimer = null;
+    if (key !== multiGraceRetryKey) {
+      multiGraceRetryKey = '';
+      multiGraceRetryAt = 0;
+    }
+    multiGraceExpiryKey = key;
+
     function later(delay) {
-      if (currentRoomId === roomId && graceExpiryKey === key) {
-        graceExpiryTimer = window.setTimeout(expire, delay);
+      if (currentRoomId === room.id && multiGraceExpiryKey === key) {
+        multiGraceExpiryTimer = window.setTimeout(expire, delay);
       }
     }
     function expire() {
-      graceExpiryTimer = null;
-      if (currentRoomId !== roomId || graceExpiryKey !== key) return;
-      if (!currentUser || roomConnectionState !== 'connected') {
-        later(3000);
+      multiGraceExpiryTimer = null;
+      if (currentRoomId !== room.id || multiGraceExpiryKey !== key) return;
+      if (multiGraceExpiryInFlightKey) { later(1000); return; }
+      if (!currentUser || roomConnectionState !== 'connected') { later(3000); return; }
+      var currentCandidate = earliestDisconnectedRoomMember(currentRoom);
+      if (!currentCandidate || currentCandidate.seat !== disconnected.seat || currentCandidate.disconnectedAt !== disconnected.disconnectedAt) {
+        scheduleMultiSeatGraceExpiry(currentRoom);
         return;
       }
-      callRpc('expire_grace', { p_room_id: roomId }).then(function (result) {
-        if (currentRoomId !== roomId || graceExpiryKey !== key) return;
-        var remaining = result && result.state && result.state.grace;
-        if (remaining && Number(remaining.seat) === seat && Number(remaining.until) === until) {
-          later(3000);
+      var remaining = disconnected.until - Date.now();
+      if (remaining > 0) { later(remaining + 250); return; }
+      multiGraceExpiryInFlightKey = key;
+      callRpc('expire_grace', { p_room_id: room.id }).then(function () {
+        if (currentRoomId !== room.id || multiGraceExpiryKey !== key) return null;
+        // Realtime may already have refreshed the roster. A short retry also
+        // covers a server/client clock skew that made the authoritative call early.
+        multiGraceRetryKey = key;
+        multiGraceRetryAt = Date.now() + 3000;
+        multiGraceExpiryKey = '';
+        return refreshRoom().then(function (refreshed) {
+          if (!refreshed && currentRoomId === room.id && currentRoom && !multiGraceExpiryKey) {
+            multiGraceExpiryKey = key;
+            later(3000);
+          }
+        });
+      }).catch(function (error) {
+        if (currentRoomId !== room.id || multiGraceExpiryKey !== key) return;
+        if (/schema cache|Could not find the function|PGRST202/i.test(errorText(error))) {
+          clearMultiGraceExpiry();
           return;
         }
-        return refreshRoom();
-      }).catch(function (error) {
-        if (currentRoomId !== roomId || graceExpiryKey !== key) return;
-        if (/schema cache|Could not find the function|PGRST202/i.test(errorText(error))) return;
         later(3000);
+      }).finally(function () {
+        if (multiGraceExpiryInFlightKey === key) multiGraceExpiryInFlightKey = '';
       });
     }
-    later(Math.max(0, until - Date.now()));
+
+    var delay = Math.max(0, disconnected.until - Date.now() + 1200);
+    if (multiGraceRetryKey === key) delay = Math.max(delay, multiGraceRetryAt - Date.now());
+    later(delay);
   }
   function roomRecoveryToken(roomId, userId) {
     return String(roomId || '') + ':' + String(userId || '');
@@ -364,7 +410,7 @@
     roomRestoreUserId = '';
     roomRestoreRoomId = '';
     roomRefreshSequence++;
-    clearGraceExpiryTimer();
+    clearMultiGraceExpiry();
     resetRoomRecovery();
     clearRoomChannel();
     currentRoomId = '';
@@ -574,16 +620,46 @@
       announce('Account data could not be loaded: ' + errorText(error), true);
     });
   }
+  function historyStatusLabel(status) {
+    var label = String(status || 'unknown').replace(/[_-]+/g, ' ');
+    return label.charAt(0).toUpperCase() + label.slice(1);
+  }
+  function historyOutcome(match, userId) {
+    var status = String(match.status || '').toLowerCase();
+    if (status === 'active') return { label: 'In progress', tone: 'live' };
+    if (status === 'completed') {
+      if (match.winner_id) return match.winner_id === userId
+        ? { label: 'You won', tone: 'win' }
+        : { label: 'Another player won', tone: 'loss' };
+      return { label: 'No winner recorded', tone: 'neutral' };
+    }
+    return { label: historyStatusLabel(status || 'unknown'), tone: 'neutral' };
+  }
+  function historyDate(value) {
+    if (!value) return '';
+    var date = new Date(value);
+    return Number.isNaN(date.getTime()) ? '' : date.toLocaleString();
+  }
   function renderHistoryRows() {
     var list = $('online-history-list');
     list.replaceChildren();
     historyRows.forEach(function (match) {
       var item = document.createElement('li');
       var title = document.createElement('b');
-      title.textContent = modeLabel(match.mode) + ' · ' + match.status;
+      title.textContent = modeLabel(match.mode) + ' · ' + historyStatusLabel(match.status);
+      var outcome = historyOutcome(match, currentUser && currentUser.id);
+      var outcomeLabel = document.createElement('span');
+      outcomeLabel.className = 'online-history-outcome';
+      outcomeLabel.dataset.outcome = outcome.tone;
+      outcomeLabel.textContent = outcome.label;
       var detail = document.createElement('small');
-      detail.textContent = new Date(match.started_at).toLocaleString();
-      item.append(title, detail);
+      var dates = [];
+      var startedAt = historyDate(match.started_at);
+      var finishedAt = historyDate(match.finished_at);
+      if (startedAt) dates.push('Started ' + startedAt);
+      if (finishedAt) dates.push('Finished ' + finishedAt);
+      detail.textContent = dates.join(' · ') || 'Date unavailable';
+      item.append(title, outcomeLabel, detail);
       list.appendChild(item);
     });
     $('online-history-empty').classList.toggle('hidden', historyRows.length > 0);
@@ -664,6 +740,7 @@
   }
   function renderRoom() {
     var room = currentRoom;
+    scheduleMultiSeatGraceExpiry(room);
     var card = $('online-room-card');
     card.classList.toggle('hidden', !room);
     if (!room) { $('online-start-room').disabled = true; $('online-chess-resume').classList.add('hidden'); renderMatch(); return; }
@@ -989,17 +1066,19 @@
     var chess = window.LudoChess;
     if (!chess || !state || typeof state.board !== 'string' || state.board.length !== 64) return;
     var board = $('online-chess-board');
+    var myMember = room && Array.isArray(room.roster) ? room.roster.find(function (member) { return member.user_id === (currentUser && currentUser.id); }) : null;
+    var flipped = !!(myMember && Number(myMember.seat) === 1);
     var activeSquare = board.contains(document.activeElement) ? Number(document.activeElement.dataset.square) : -1;
     var restoreFocus = Number.isInteger(activeSquare) && activeSquare >= 0 && activeSquare < 64;
-    var focusIndex = restoreFocus ? activeSquare : (selectedChessSquare >= 0 ? selectedChessSquare : (state.last_move && Number.isInteger(state.last_move.to) ? state.last_move.to : 0));
+    var focusIndex = restoreFocus ? activeSquare : (selectedChessSquare >= 0 ? selectedChessSquare : (state.last_move && Number.isInteger(state.last_move.to) ? state.last_move.to : (flipped ? 63 : 0)));
     var chars = { p: '♟', n: '♞', b: '♝', r: '♜', q: '♛', k: '♚', P: '♙', N: '♘', B: '♗', R: '♖', Q: '♕', K: '♔' };
+    board.setAttribute('aria-label', 'Ludo Chess board, ' + (flipped ? 'Blue' : 'Red') + ' side at bottom');
     if (!isMyTurn || state.phase !== 'active' || pendingMatchAction) {
       selectedChessSquare = -1; selectedChessMoves = []; pendingChessPromotion = null;
     }
     $('online-chess-red').classList.toggle('is-turn', state.phase === 'active' && Number(state.turn) === 0);
     $('online-chess-blue').classList.toggle('is-turn', state.phase === 'active' && Number(state.turn) === 1);
     var redName = chessPlayerName(room, 0), blueName = chessPlayerName(room, 1);
-    var myMember = room.roster.find(function (member) { return member.user_id === (currentUser && currentUser.id); });
     $('online-chess-red-name').textContent = redName;
     $('online-chess-blue-name').textContent = blueName;
     $('online-chess-red-role').textContent = 'Red pieces · ' + (myMember && Number(myMember.seat) === 0 ? 'you' : 'opponent');
@@ -1020,7 +1099,7 @@
       rowElement.className = 'online-chess-row';
       rowElement.setAttribute('role', 'row'); rowElement.setAttribute('aria-rowindex', String(row + 1));
       for (var col = 0; col < 8; col++) {
-        var index = row * 8 + col, piece = state.board[index];
+        var index = flipped ? (7 - row) * 8 + (7 - col) : row * 8 + col, piece = state.board[index];
         var cell = document.createElement('button');
         cell.type = 'button'; cell.setAttribute('role', 'gridcell'); cell.dataset.square = String(index);
         cell.tabIndex = index === focusIndex ? 0 : -1;
@@ -1037,10 +1116,10 @@
         var label = piece === '.' ? 'Empty square' : (window.LudoChess.colorOf(piece) === 0 ? 'Red ' : 'Blue ') + chess.pieceName(piece);
         cell.setAttribute('aria-label', label + ' on ' + chess.coord(index) + ((selectedChessSquare === index) ? ', selected' : '') + (legal ? ', legal destination' : '') + (index === checkedKing ? ', in check' : ''));
         if (col === 0) {
-          var rank = document.createElement('span'); rank.className = 'square-coord rank-coord'; rank.textContent = String(8 - row); cell.appendChild(rank);
+          var rank = document.createElement('span'); rank.className = 'square-coord rank-coord'; rank.textContent = chess.coord(index).charAt(1); cell.appendChild(rank);
         }
         if (row === 7) {
-          var file = document.createElement('span'); file.className = 'square-coord file-coord'; file.textContent = String.fromCharCode(97 + col); cell.appendChild(file);
+          var file = document.createElement('span'); file.className = 'square-coord file-coord'; file.textContent = chess.coord(index).charAt(0); cell.appendChild(file);
         }
         if (piece !== '.') {
           var glyph = document.createElement('span'); glyph.className = 'online-chess-piece ' + (window.LudoChess.colorOf(piece) === 0 ? 'red-piece' : 'blue-piece');
@@ -1057,7 +1136,8 @@
           event.preventDefault();
           var nextRow = squareRow + delta[0], nextCol = squareCol + delta[1];
           if (nextRow < 0 || nextRow > 7 || nextCol < 0 || nextCol > 7) return;
-          var nextCell = board.querySelector('[data-square="' + (nextRow * 8 + nextCol) + '"]');
+          var nextSquare = flipped ? (7 - nextRow) * 8 + (7 - nextCol) : nextRow * 8 + nextCol;
+          var nextCell = board.querySelector('[data-square="' + nextSquare + '"]');
           if (nextCell) nextCell.focus();
         }; }(row, col));
         rowElement.appendChild(cell);
@@ -1157,6 +1237,40 @@
     onlineTurnExpiryInFlight = { key: snapshot.key, promise: request };
     return request;
   }
+  function renderOnlineClassicControls(state, turnName, isMyTurn, isSynchronized, hasPendingAction, legalMoves) {
+    var panel = $('online-classic-accessible-controls');
+    var status = $('online-classic-accessible-status');
+    var actions = $('online-classic-accessible-actions');
+    var model = window.OnlineClassicControls.build(state, turnName, isMyTurn, isSynchronized, hasPendingAction, legalMoves);
+    var hadFocus = actions.contains(document.activeElement);
+    var focusedKey = hadFocus ? document.activeElement.dataset.onlineActionKey : '';
+    panel.classList.toggle('hidden', !model.visible);
+    status.textContent = model.status;
+    actions.replaceChildren();
+    model.actions.forEach(function (action) {
+      var button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'btn plate';
+      button.textContent = action.label;
+      button.setAttribute('aria-label', action.label);
+      button.dataset.onlineActionKey = action.key;
+      button.addEventListener('click', function () {
+        if (action.type === 'roll') {
+          submitMatchAction('roll_match', {});
+          return;
+        }
+        var queue = Array.isArray(state.queue) ? state.queue : [];
+        var queueIndex = queue.indexOf(action.value);
+        if (queueIndex >= 0) submitMatchAction('move_match', { p_piece: action.piece, p_queue_index: queueIndex });
+      });
+      actions.appendChild(button);
+    });
+    if (hadFocus) {
+      var replacement = Array.prototype.find.call(actions.children, function (button) { return button.dataset.onlineActionKey === focusedKey; });
+      if (replacement) replacement.focus({ preventScroll: true });
+      else status.focus({ preventScroll: true });
+    }
+  }
   function renderMatch() {
     var room = currentRoom;
     var panel = $('online-match-panel');
@@ -1164,7 +1278,8 @@
     var show = !!(room && (room.status === 'active' || room.status === 'completed') && record && record.state);
     panel.classList.toggle('hidden', !show);
     if (!show) {
-      clearGraceExpiryTimer();
+      clearMultiGraceExpiry();
+      $('online-classic-accessible-controls').classList.add('hidden');
       $('online-chess-play').classList.add('hidden');
       $('online-chess-resume').classList.add('hidden');
       panel.classList.remove('is-chess-match');
@@ -1175,8 +1290,10 @@
     }
     var state = record.state;
     var isChess = room.mode === 'ludo_chess';
-    if (isChess || room.status !== 'active') clearGraceExpiryTimer();
-    else scheduleGraceExpiry(room.id, state);
+    // Multi-seat scheduler is the sole grace-expiry timer: it reads each
+    // member's disconnected_at, so an earlier seat is never masked by a
+    // later state.grace entry, and it clears itself for chess/inactive/over.
+    scheduleMultiSeatGraceExpiry(room);
     if (isChess) {
       var nextChessVersion = Number(record.version);
       var nextDrawOffer = record.draw_offer || null;
@@ -1199,6 +1316,7 @@
     var myMember = room.roster.find(function (member) { return member.user_id === (currentUser && currentUser.id); });
     var turnMember = room.roster.find(function (member) { return Number(member.seat) === Number(state.turn); });
     var isMyTurn = !!(myMember && Number(myMember.seat) === Number(state.turn));
+    var turnName = turnMember ? turnMember.displayName || turnMember.handle || 'Player' : 'The current player';
     $('online-match-version').textContent = 'Version ' + record.version;
     $('online-match-eyebrow').textContent = isChess ? 'LUDO CHESS · LIVE STATE' : 'ONLINE CLASSIC · LIVE STATE';
     $('online-match-heading').textContent = isChess ? (state.phase === 'over' ? 'Game complete' : 'Move ' + (state.fullmove || 1)) : (state.phase === 'over' ? (state.result === 'abandoned' ? 'Match abandoned' : 'Match complete') : 'Turn ' + ((state.turn_count || 0) + 1));
@@ -1218,6 +1336,7 @@
     $('online-chess-resign').disabled = !isSynchronized;
     $('online-chess-promotion').querySelectorAll('[data-promotion]').forEach(function (button) { button.disabled = !isSynchronized; });
     if (isChess) {
+      $('online-classic-accessible-controls').classList.add('hidden');
       if (window.__cf && window.__cf.clearOnline) window.__cf.clearOnline();
       renderChessDrawControls(state, room, isSynchronized);
       renderChessMoveHistory(state, room, record.version);
@@ -1230,10 +1349,12 @@
     var queue = Array.isArray(state.queue) ? state.queue : [];
     $('online-match-dice').textContent = (lastRoll ? 'Last server die: seat ' + (Number(lastRoll.seat) + 1) + ' rolled ' + lastRoll.face + '. ' : '') +
       (queue.length ? 'Dice to use: ' + queue.join(' · ') : 'No pending dice.');
+    var legalOnlineMoves = [];
     if (isMyTurn && state.phase === 'move' && !pendingMatchAction && window.LudoLogic && typeof window.LudoLogic.queueMoves === 'function') {
       var localView = { mode: 'classic', players: state.players, pieces: state.pieces, rules: state.rules, turn: Number(state.turn), phase: 'move', queue: queue, ranking: state.ranking || [], effects: [], capd: state.capd || [false, false, false, false], lk: null };
-      window.LudoLogic.queueMoves(localView);
+      legalOnlineMoves = window.LudoLogic.queueMoves(localView) || [];
     }
+    renderOnlineClassicControls(state, turnName, isMyTurn, isSynchronized, !!(pendingMatchAction && pendingMatchAction.room_id === currentRoomId), legalOnlineMoves);
     var names = {};
     (room.roster || []).forEach(function (member) { names[Number(member.seat)] = member.displayName || member.handle || ('Seat ' + (Number(member.seat) + 1)); });
     if (window.__cf && window.__cf.presentOnline) {
@@ -1323,7 +1444,7 @@
     var requestSequence = ++roomRefreshSequence;
     return Promise.all([
       client.from('rooms').select(roomSelectColumns()).eq('id', requestedRoomId).maybeSingle(),
-      client.from('room_members').select('user_id,seat,role,ready').eq('room_id', requestedRoomId),
+      client.from('room_members').select('user_id,seat,role,ready,disconnected_at').eq('room_id', requestedRoomId),
       client.from('room_invites').select('invite_code').eq('room_id', requestedRoomId).limit(1).maybeSingle(),
       client.from('match_states').select('room_id,version,state,updated_at').eq('room_id', requestedRoomId).maybeSingle(),
       client.from('ludo_chess_matches').select('room_id,version,state,draw_offer,updated_at').eq('room_id', requestedRoomId).maybeSingle()
