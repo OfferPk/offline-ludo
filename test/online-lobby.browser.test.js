@@ -62,7 +62,8 @@ async function testWaitingRoomRestoration(page) {
 }
 (async () => {
   let localServer = null;
-  let url = process.argv[2];
+  const recoveryOnly = process.argv.includes('--realtime-recovery-only');
+  let url = process.argv.slice(2).find(arg => !arg.startsWith('--'));
   if (!url) { localServer = await startLocalServer(); url = localServer.url; }
   const origin = new URL(url).origin;
   const browser = await puppeteer.launch({
@@ -162,6 +163,7 @@ async function testWaitingRoomRestoration(page) {
         let patch = null;
         let filters = [];
         let maxRows = null;
+        let rangeBounds = null;
         function matches(row) {
           return filters.every(filter => filter.kind === 'eq'
             ? String(row[filter.field]) === String(filter.value)
@@ -175,7 +177,8 @@ async function testWaitingRoomRestoration(page) {
               return { data: null, error: null };
             }
             const rows = matchedRows.map(row => JSON.parse(JSON.stringify(row)));
-            const limited = maxRows === null ? rows : rows.slice(0, maxRows);
+            const ranged = rangeBounds === null ? rows : rows.slice(rangeBounds.from, rangeBounds.to + 1);
+            const limited = maxRows === null ? ranged : ranged.slice(0, maxRows);
             const result = { data: single ? (limited[0] || null) : limited, error: null };
             if (state.delayNextRead && state.delayNextRead.table === table) {
               const delayMs = state.delayNextRead.ms;
@@ -192,6 +195,7 @@ async function testWaitingRoomRestoration(page) {
           in(field, values) { filters.push({ kind: 'in', field, values }); return builder; },
           order() { return builder; },
           limit(value) { maxRows = value; return builder; },
+          range(from, to) { rangeBounds = { from, to }; return builder; },
           maybeSingle() { return execute(true); },
           then(resolve, reject) { return execute(false).then(resolve, reject); }
         };
@@ -642,6 +646,27 @@ async function testWaitingRoomRestoration(page) {
       await page.waitForFunction(() => document.querySelector('#online-room-status').textContent.includes('validated by the server'));
     await page.waitForFunction(() => document.querySelector('#online-history-list').textContent.includes('Classic · active'));
       await page.waitForFunction(() => !document.querySelector('#online-match-panel').classList.contains('hidden') && document.querySelector('#online-match-version').textContent === 'Version 0');
+    const recoveryRpcStart = await page.evaluate(() => window.__mockBackend.rpcCalls.length);
+    await page.evaluate(() => {
+      const channel = window.__mockBackend.channels.find(item => item.name === 'crossfour-room-host-room' && !item.removed);
+      if (!channel) throw new Error('Active Classic room Realtime channel was not found.');
+      channel.statusCallback('CHANNEL_ERROR');
+      window.dispatchEvent(new Event('offline'));
+      channel.statusCallback('TIMED_OUT');
+    });
+    await page.waitForFunction(() => document.querySelector('#online-room-connection').dataset.state === 'reconnecting');
+    assert.equal(await page.$eval('#online-roll', el => el.disabled), true, 'Classic actions pause while the Realtime channel is reconnecting');
+    await page.waitForFunction(start => window.__mockBackend.rpcCalls.slice(start).some(call => call.name === 'note_disconnect'), {}, recoveryRpcStart);
+    await page.evaluate(() => {
+      const channel = window.__mockBackend.channels.find(item => item.name === 'crossfour-room-host-room' && !item.removed);
+      channel.statusCallback('SUBSCRIBED');
+    });
+    await page.waitForFunction(() => document.querySelector('#online-room-connection').dataset.state === 'connected' && /Room reconnected\. Latest server state restored\./.test(document.querySelector('#online-status').textContent));
+    assert.deepEqual(await page.evaluate(start => window.__mockBackend.rpcCalls.slice(start).map(call => call.name).filter(name => name === 'note_disconnect' || name === 'rejoin_match'), recoveryRpcStart), ['note_disconnect', 'rejoin_match'], 'a transient Realtime outage records one Classic disconnect and performs one same-seat rejoin in order');
+    if (recoveryOnly) {
+      console.log('Online Realtime recovery browser regression passed.');
+      return;
+    }
       await page.waitForFunction(() => !document.querySelector('#game').classList.contains('hidden') && document.querySelector('#board') && document.querySelector('#online-match-pieces').classList.contains('hidden'));
       const matchBeforeGrace = await page.evaluate(() => {
         const backend = window.__mockBackend;
@@ -729,7 +754,13 @@ async function testWaitingRoomRestoration(page) {
       await page.evaluate(() => window.__mockBackend.emit('match_history', { event: 'INSERT', new: { id: 'history-one', user_id: 'user-one' } }));
 
     await page.evaluate(() => document.querySelector('#btn-home').click());
+    const leaveCallsBeforeActiveLeave = await page.evaluate(() => window.__mockBackend.rpcCalls.filter(call => call.name === 'leave_room').length);
     await page.click('#online-leave-room');
+    await page.waitForSelector('#confirm:not(.hidden)');
+    assert.equal(await page.$eval('#confirm-title', el => el.textContent), 'Leave active match?', 'leaving an active match asks for confirmation first');
+    assert.equal(await page.$eval('#confirm-yes', el => el.textContent), 'Leave match', 'the active-match confirmation labels the destructive action');
+    assert.equal(await page.evaluate(() => window.__mockBackend.rpcCalls.filter(call => call.name === 'leave_room').length), leaveCallsBeforeActiveLeave, 'no leave request is sent before the player confirms');
+    await page.click('#confirm-yes');
     await page.waitForFunction(() => document.querySelector('#online-room-card').classList.contains('hidden'));
     await page.$eval('#online-capacity', el => { el.value = '3'; el.dispatchEvent(new Event('change', { bubbles: true })); });
     await page.select('#online-mode', 'ludo_chess');
@@ -1086,8 +1117,30 @@ async function testWaitingRoomRestoration(page) {
     await page.waitForFunction(() => document.querySelector('#online-status').textContent.includes('Account creation failed: Unable to create account'));
     await page.evaluate(() => { window.__mockBackend.failAuth = null; });
     await page.$eval('#online-password', el => { el.value = 'synthetic-signup-password'; });
+    // A restored room may legitimately announce over the signup message, so
+    // record announcements instead of racing to poll the transient status.
+    await page.evaluate(() => {
+      window.__signupAnnouncements = [];
+      const status = document.querySelector('#online-status');
+      new MutationObserver(() => window.__signupAnnouncements.push(status.textContent))
+        .observe(status, { childList: true, characterData: true, subtree: true });
+    });
     await page.click('#online-signup');
-    await page.waitForFunction(() => !document.querySelector('#online-account-panel').classList.contains('hidden') && document.querySelector('#online-status').textContent.includes('Account created and signed in.'));
+    await page.waitForFunction(() => !document.querySelector('#online-account-panel').classList.contains('hidden') && document.querySelector('#online-auth-panel').classList.contains('hidden')).catch(async error => {
+      const state = await page.evaluate(() => ({
+        status: document.querySelector('#online-status').textContent,
+        accountHidden: document.querySelector('#online-account-panel').classList.contains('hidden'),
+        authHidden: document.querySelector('#online-auth-panel').classList.contains('hidden'),
+        confirmHidden: document.querySelector('#confirm').classList.contains('hidden'),
+        email: document.querySelector('#online-email').value,
+        signupDisabled: document.querySelector('#online-signup').disabled,
+        sessionEmail: window.__mockBackend.session && window.__mockBackend.session.user.email,
+        authCalls: window.__mockBackend.authCalls.map(call => call.method)
+      }));
+      console.error('Signup failure diagnostics:', JSON.stringify(state), 'page errors:', errors);
+      throw error;
+    });
+    assert.ok((await page.evaluate(() => window.__signupAnnouncements)).includes('Account created and signed in.'), 'successful signup announces account creation even if room restoration announces afterwards');
     assert.equal(await page.$eval('#online-password', el => el.value), '', 'password field is cleared after account creation');
     const signupCall = await page.evaluate(() => window.__mockBackend.authCalls.find(call => call.method === 'signUp'));
     assert.equal(signupCall.redirectTo, undefined, 'signup does not request a confirmation-email redirect');
