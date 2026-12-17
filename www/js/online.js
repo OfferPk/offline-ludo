@@ -1083,7 +1083,10 @@
       currentRoom = null;
       sessionStorage.setItem('crossfour.online.room', currentRoomId);
       subscribeRoom();
-      setRoomConnectionState('reconnecting');
+      // First restore after sign-in is a connect, not a reconnect: using
+      // 'reconnecting' here made refreshRoom announce "Room reconnected"
+      // over the just-shown sign-in/sign-up status.
+      setRoomConnectionState('connecting');
       return refreshRoom();
     }).catch(function (error) {
       if (restoreToken === roomRestoreSequence && currentUser && currentUser.id === userId) {
@@ -1105,7 +1108,7 @@
       roomRestorePromise = discoverActiveRoom(userId, restoreToken);
     } else {
       subscribeRoom();
-      setRoomConnectionState('reconnecting');
+      setRoomConnectionState('connecting');
       roomRestorePromise = refreshRoom().then(function (result) {
         if (result && result.unavailable && restoreToken === roomRestoreSequence) return discoverActiveRoom(userId, restoreToken);
         return result;

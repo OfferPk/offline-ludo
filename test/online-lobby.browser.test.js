@@ -662,29 +662,31 @@ async function testWaitingRoomRestoration(page) {
         const match = backend.tables.match_states.find(row => row.room_id === 'host-room');
         const room = backend.tables.rooms.find(row => row.id === 'host-room');
         const history = backend.tables.match_history.find(row => row.room_id === 'host-room');
-        match.version = saved.version; match.state = saved.state;
+        // Keep the authoritative version monotonic: expire_grace already
+        // advanced it, and refreshRoom rightly ignores a rewound version.
+        match.state = saved.state;
         room.status = 'active'; history.status = saved.historyStatus;
         backend.emit('match_states', { event: 'UPDATE', new: match });
         backend.emit('rooms', { event: 'UPDATE', new: room });
         backend.emit('match_history', { event: 'UPDATE', new: history });
       }, matchBeforeGrace);
-      await page.waitForFunction(() => document.querySelector('#online-match-version').textContent === 'Version 0' && document.querySelector('#online-room-status').textContent.includes('match is active'));
+      await page.waitForFunction(() => document.querySelector('#online-match-version').textContent === 'Version 1' && document.querySelector('#online-room-status').textContent.includes('match is active') && window.__cf.game && window.__cf.game.st.players.length === 2 && !(window.__cf.game.st.abandoned || []).length);
       await page.evaluate(() => { window.__mockBackend.failRpc = 'roll_match'; });
       await page.evaluate(() => document.querySelector('#game .pod[data-seat="0"] .pdice').click());
       await page.waitForFunction(() => document.querySelector('#online-status').textContent.includes('Retry uses the same action ID.'));
       const firstRollId = await page.evaluate(() => window.__mockBackend.rpcCalls.findLast(call => call.name === 'roll_match').args.p_action_id);
       await page.evaluate(() => { window.__mockBackend.failRpc = null; });
       await page.click('#online-match-retry');
-      await page.waitForFunction(() => document.querySelector('#online-match-version').textContent === 'Version 1' && document.querySelector('#online-match-dice').textContent.includes('rolled 6'));
+      await page.waitForFunction(() => document.querySelector('#online-match-version').textContent === 'Version 2' && document.querySelector('#online-match-dice').textContent.includes('rolled 6'));
       await page.evaluate(() => document.querySelector('#game .pod[data-seat="0"] .pdice').click());
-      await page.waitForFunction(() => document.querySelector('#online-match-version').textContent === 'Version 2' && document.querySelector('#online-match-turn').textContent.includes('choose a legal token move'));
+      await page.waitForFunction(() => document.querySelector('#online-match-version').textContent === 'Version 3' && document.querySelector('#online-match-turn').textContent.includes('choose a legal token move'));
       await page.waitForFunction(() => {
         const g = window.__cf && window.__cf.game;
         const pawn = document.querySelector('#pieces .pc[data-seat="0"][data-piece="0"]');
         return g && g.online && g.st.phase === 'move' && g.st.moves.some(m => m.piece === 0) && !window.__cf.busy && pawn && !pawn.disabled;
       });
       await page.click('#pieces .pc[data-seat="0"][data-piece="0"]');
-      await page.waitForFunction(() => document.querySelector('#online-match-version').textContent === 'Version 3' && window.__cf.game && window.__cf.game.st.pieces[0][0] === 0, { timeout: 10000 }).catch(async error => {
+      await page.waitForFunction(() => document.querySelector('#online-match-version').textContent === 'Version 4' && window.__cf.game && window.__cf.game.st.pieces[0][0] === 0, { timeout: 10000 }).catch(async error => {
         const state = await page.evaluate(() => ({
           status: document.querySelector('#online-status') && document.querySelector('#online-status').textContent,
           version: document.querySelector('#online-match-version') && document.querySelector('#online-match-version').textContent,
