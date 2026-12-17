@@ -63,6 +63,7 @@ function startLocalServer() {
       function queryBuilder(table) {
         let filters = [];
         let maxRows = null;
+        let rangeBounds = null;
         let ordering = null;
         function matches(row) {
           return filters.every(filter => String(row[filter.field]) === String(filter.value));
@@ -74,6 +75,7 @@ function startLocalServer() {
             return ordering.ascending ? comparison : -comparison;
           });
           if (maxRows !== null) rows = rows.slice(0, maxRows);
+          if (rangeBounds) rows = rows.slice(rangeBounds[0], rangeBounds[1] + 1);
           return Promise.resolve({ data: single ? (rows[0] || null) : rows, error: null });
         }
         const builder = {
@@ -81,6 +83,7 @@ function startLocalServer() {
           eq(field, value) { filters.push({ field, value }); return builder; },
           order(field, options) { ordering = { field, ascending: !!(options && options.ascending) }; return builder; },
           limit(value) { maxRows = value; return builder; },
+          range(from, to) { rangeBounds = [from, to]; return builder; },
           maybeSingle() { return execute(true); },
           then(resolve, reject) { return execute(false).then(resolve, reject); }
         };

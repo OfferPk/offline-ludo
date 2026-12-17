@@ -1301,6 +1301,8 @@ body.light .theme-card, body.light .theme-preview-card { border-color: rgba(77,1
 .online-history-outcome[data-outcome="win"] { color: #86e2b3; background: rgba(115,224,176,.12); }
 .online-history-outcome[data-outcome="loss"] { color: #f2b6aa; background: rgba(229,126,112,.11); }
 .online-history-outcome[data-outcome="live"] { color: #9ad9ff; background: rgba(105,205,255,.1); }
+.online-history-load-more { display: block; width: 100%; margin-top: 10px; }
+.online-history-more-status { margin: 8px 0 0; color: var(--muted); font-size: 10px; text-align: center; }
 .online-mode-note { margin: 6px 1px 10px; font-size: 11px !important; }
 .online-stake-note { margin: 0 1px 10px; color: var(--muted); font-size: 11px !important; line-height: 1.45; }
 .online-championship-card { margin: 12px 0; padding: 12px; border: 1px solid rgba(244,183,64,.28); border-radius: 13px; background: linear-gradient(135deg, rgba(244,183,64,.07), rgba(255,255,255,.018)); }
@@ -1439,7 +1441,7 @@ body.light .theme-card, body.light .theme-preview-card { border-color: rgba(77,1
 .chess-info-heading h5 { margin: 0; color: #f0f1ef; font-size: 13px; }
 .chess-info-heading small { display: block; margin-top: 3px; color: #8c969f; font-size: 10px; }
 .chess-info-heading > span { flex: none; color: #aeb7bc; font-size: 10px; font-variant-numeric: tabular-nums; }
-.chess-pgn-actions { display: flex; justify-content: flex-end; margin: -2px 0 5px; }
+.chess-pgn-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin: -2px 0 5px; }
 .chess-pgn-actions .btn { min-height: 44px; padding: 7px 12px; border-radius: 9px; font-size: 11px; }
 .chess-pgn-actions .btn:disabled { opacity: .52; cursor: not-allowed; }
 .chess-pgn-status { min-height: 14px; margin: 0 2px 7px; color: #9aa4ab; font-size: 10px; line-height: 1.4; }
@@ -1456,6 +1458,7 @@ body.light .theme-card, body.light .theme-preview-card { border-color: rgba(77,1
 .online-chess-actions .btn { min-width: 0; min-height: 44px; padding: 9px 10px; border-radius: 10px; font-size: 12px; }
 .online-chess-actions #online-match-retry { grid-column: 1 / -1; border-color: rgba(105,205,255,.24); color: #a8e2ff; }
 .online-chess-actions #online-chess-resign { border-color: rgba(255,111,97,.22); background: rgba(255,111,97,.055); }
+.online-chess-actions #online-chess-new-room { grid-column: 1 / -1; }
 #online-chess-screen button:focus-visible { outline: 3px solid #fff5df; outline-offset: 3px; box-shadow: 0 0 0 1px #111820; }
 #online-chess-screen .online-chess-square:focus-visible { outline-offset: -3px; box-shadow: inset 0 0 0 3px #151d25; }
 #online-chess-screen-title:focus { outline: 2px solid #fff5df; outline-offset: 4px; border-radius: 3px; }

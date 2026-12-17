@@ -20,9 +20,9 @@
   <title>Online Ludo</title>
   <link rel="icon" type="image/png" href="icon.png">
   <link rel="apple-touch-icon" href="icon.png">
-  <link rel="stylesheet" href="css/style.css?v=1.9.2">
-  <link rel="stylesheet" href="css/v180.css?v=1.9.2">
-  <link rel="stylesheet" href="css/ludo-chess-discovery.css?v=1.9.2">
+  <link rel="stylesheet" href="css/style.css?v=1.9.3">
+  <link rel="stylesheet" href="css/v180.css?v=1.9.3">
+  <link rel="stylesheet" href="css/ludo-chess-discovery.css?v=1.9.3">
   <link rel="stylesheet" href="css/home-polish.css?v=1.9.3-ui">
   <link rel="stylesheet" href="css/settings-polish.css?v=1.9.3-ui">
   <link rel="stylesheet" href="css/setup-polish.css?v=1.9.3-ui">
@@ -343,7 +343,7 @@
                       </div>
                     </section>
                     <div id="online-chess-actions" class="online-chess-actions"><button id="online-chess-claim-draw" class="btn plate hidden" type="button">Claim draw</button><button id="online-chess-resign" class="btn plate danger hidden" type="button">Resign</button></div>
-                    <section class="chess-move-section" aria-labelledby="online-chess-move-heading"><div class="chess-info-heading"><div><h5 id="online-chess-move-heading">Move history</h5><small id="online-chess-history-notation">Standard algebraic notation (SAN)</small></div><span id="online-chess-move-count">0 moves</span></div><div class="chess-pgn-actions"><button id="online-chess-copy-pgn" class="btn plate" type="button" disabled aria-label="Copy the complete chess game as PGN">Copy PGN</button></div><p id="online-chess-pgn-status" class="chess-pgn-status" role="status" aria-live="polite" aria-atomic="true">PGN export requires complete, verified server move history.</p><ol id="online-chess-move-list" class="online-chess-move-list" aria-label="Move list in standard algebraic chess notation"></ol><p id="online-chess-move-empty" class="chess-history-empty">No moves yet. Red makes the first move.</p></section>
+                    <section class="chess-move-section" aria-labelledby="online-chess-move-heading"><div class="chess-info-heading"><div><h5 id="online-chess-move-heading">Move history</h5><small id="online-chess-history-notation">Standard algebraic notation (SAN)</small></div><span id="online-chess-move-count">0 moves</span></div><div class="chess-pgn-actions"><button id="online-chess-copy-pgn" class="btn plate" type="button" disabled aria-label="Copy the complete chess game as PGN">Copy PGN</button><button id="online-chess-download-pgn" class="btn plate" type="button" disabled aria-label="Download the complete chess game as a PGN file">Download PGN</button></div><p id="online-chess-pgn-status" class="chess-pgn-status" role="status" aria-live="polite" aria-atomic="true">PGN export requires complete, verified server move history.</p><ol id="online-chess-move-list" class="online-chess-move-list" aria-label="Move list in standard algebraic chess notation"></ol><p id="online-chess-move-empty" class="chess-history-empty">No moves yet. Red makes the first move.</p></section>
                     <p id="online-chess-result" class="online-mode-note">Standard chess rules · moves and match state are validated by the server.</p>
                   </aside>
                 </div>
@@ -353,6 +353,8 @@
         </section>
         <section class="online-card" aria-labelledby="online-history-heading">
           <span class="online-eyebrow">RECENT TABLES</span><h2 id="online-history-heading">Match history</h2><p id="online-history-empty">Your started online tables will appear here.</p><ol id="online-history-list" class="online-history-list"></ol>
+          <button id="online-history-load-more" class="btn online-history-load-more hidden" type="button" aria-controls="online-history-list" aria-busy="false">Load more tables</button>
+          <p id="online-history-more-status" class="online-history-more-status hidden" role="status" aria-live="polite"></p>
         </section>
       </div>
       <section id="online-chess-screen" class="online-chess-screen hidden" role="region" aria-labelledby="online-chess-screen-title" aria-hidden="true" tabindex="-1">
@@ -744,7 +746,7 @@
           <button id="btn-privacy-options" class="btn plate hidden" type="button">Ad privacy options</button>
           <button id="btn-reset" class="btn plate danger" type="button">Reset progress</button>
         </div>
-        <p class="ver">Crossfour v1.9.2 · © OfferPk</p>
+        <p class="ver">Crossfour v1.9.3 · © OfferPk</p>
       </div>
     </div>
 
@@ -753,37 +755,37 @@
   </div>
 
   <div id="tip-card" class="tip-card hidden" role="status" aria-live="polite"><b id="tip-title"></b><p id="tip-text"></p><button id="tip-ok" class="btn primary" type="button">Got it</button></div>
-  <script src="js/ads-config.js?v=1.9.2"></script>
-  <script src="js/adgate.js?v=1.9.2"></script>
-  <script src="js/ads.js?v=1.9.2"></script>
-  <script src="js/logic.js?v=1.9.2"></script>
-  <script src="js/sound.js?v=1.9.2"></script>
-  <script src="js/themes.js?v=1.9.2"></script>
-  <script src="js/daily-spin.js?v=1.9.2"></script>
-  <script src="js/progression-rewards.js?v=1.9.2"></script>
-  <script src="js/championship.js?v=1.9.2"></script>
-  <script src="js/token-evolution.js?v=1.9.2"></script>
-  <script src="js/token-skins.js?v=1.9.2"></script>
-  <script src="js/daily.js?v=1.9.2"></script>
-  <script src="js/match-summary.js?v=1.9.2"></script>
-  <script src="js/skin-shop.js?v=1.9.2"></script>
-  <script src="js/art.js?v=1.9.2"></script>
-  <script src="js/save-store.js?v=1.9.2"></script>
-  <script src="js/offline-move-announcements.js?v=1.9.2"></script>
-  <script src="js/dice-gesture.js?v=1.9.2"></script>
-  <script src="js/path-animation.js?v=1.9.2"></script>
-  <script src="js/offline-roll-announcements.js?v=1.9.2"></script>
-  <script src="js/celebration.js?v=1.9.2"></script>
-  <script src="js/game.js?v=1.9.2"></script>
-  <script src="js/local-peer.js?v=1.9.2"></script>
-  <script src="js/vendor/qrcode-generator.js?v=1.9.2"></script>
-  <script src="js/local-room.js?v=1.9.2"></script>
-  <script src="js/community-fixtures.js?v=1.9.2"></script>
-  <script src="js/community.js?v=1.9.2"></script>
-  <script src="js/supabase-config.js?v=1.9.2"></script>
-  <script src="js/chess.js?v=1.9.2"></script>
-  <script src="js/online.js?v=1.9.2"></script>
-  <script src="js/ludo-chess-discovery.js?v=1.9.2"></script>
-  <script src="js/storage-protection.js?v=1.9.2"></script>
+  <script src="js/ads-config.js?v=1.9.3"></script>
+  <script src="js/adgate.js?v=1.9.3"></script>
+  <script src="js/ads.js?v=1.9.3"></script>
+  <script src="js/logic.js?v=1.9.3"></script>
+  <script src="js/sound.js?v=1.9.3"></script>
+  <script src="js/themes.js?v=1.9.3"></script>
+  <script src="js/daily-spin.js?v=1.9.3"></script>
+  <script src="js/progression-rewards.js?v=1.9.3"></script>
+  <script src="js/championship.js?v=1.9.3"></script>
+  <script src="js/token-evolution.js?v=1.9.3"></script>
+  <script src="js/token-skins.js?v=1.9.3"></script>
+  <script src="js/daily.js?v=1.9.3"></script>
+  <script src="js/match-summary.js?v=1.9.3"></script>
+  <script src="js/skin-shop.js?v=1.9.3"></script>
+  <script src="js/art.js?v=1.9.3"></script>
+  <script src="js/save-store.js?v=1.9.3"></script>
+  <script src="js/offline-move-announcements.js?v=1.9.3"></script>
+  <script src="js/dice-gesture.js?v=1.9.3"></script>
+  <script src="js/path-animation.js?v=1.9.3"></script>
+  <script src="js/offline-roll-announcements.js?v=1.9.3"></script>
+  <script src="js/celebration.js?v=1.9.3"></script>
+  <script src="js/game.js?v=1.9.3"></script>
+  <script src="js/local-peer.js?v=1.9.3"></script>
+  <script src="js/vendor/qrcode-generator.js?v=1.9.3"></script>
+  <script src="js/local-room.js?v=1.9.3"></script>
+  <script src="js/community-fixtures.js?v=1.9.3"></script>
+  <script src="js/community.js?v=1.9.3"></script>
+  <script src="js/supabase-config.js?v=1.9.3"></script>
+  <script src="js/chess.js?v=1.9.3"></script>
+  <script src="js/online.js?v=1.9.3"></script>
+  <script src="js/ludo-chess-discovery.js?v=1.9.3"></script>
+  <script src="js/storage-protection.js?v=1.9.3"></script>
 </body>
 </html>
