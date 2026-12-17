@@ -19,6 +19,7 @@
   var selectedChessSquare = -1;
   var selectedChessMoves = [];
   var pendingChessPromotion = null;
+  var pendingChessDrawClaim = null;
   var chessPlayViewDismissed = false;
   var classicPlayViewDismissed = false;
   var chessMoveHistoryCache = { roomId: '', version: null, rows: [], captures: [] };
@@ -428,6 +429,7 @@
     selectedChessSquare = -1;
     selectedChessMoves = [];
     pendingChessPromotion = null;
+    pendingChessDrawClaim = null;
     chessPlayViewDismissed = false;
     classicPlayViewDismissed = false;
     chessMoveHistoryCache = { roomId: '', version: null, rows: [], captures: [] };
@@ -1206,14 +1208,32 @@
         renderMatch();
       });
   }
+  function stageDrawClaimByMove(move, state, isMyTurn) {
+    if (!window.LudoChess || window.LudoChess.canClaimDraw(state) || !currentRoom || !currentRoom.matchState) return false;
+    var result = window.LudoChess.claimableDrawByMove(state, move);
+    if (!result) return false;
+    pendingChessDrawClaim = {
+      roomId: currentRoomId,
+      version: Number(currentRoom.matchState.version),
+      from: move.from,
+      to: move.to,
+      promotion: move.promotion || null,
+      result: result
+    };
+    renderChessBoard(state, currentRoom, isMyTurn);
+    announce('This move would allow a ' + (result === 'draw_fifty_move_claim' ? '50-move' : 'threefold-repetition') + ' draw claim. Claim the draw or play the move instead.');
+    return true;
+  }
   function chooseChessSquare(index, state, isMyTurn) {
     if (!isMyTurn || chessReviewIndex !== null || state.phase !== 'active' || pendingMatchAction || pendingChessPromotion || roomConnectionState !== 'connected' || !window.LudoChess) return;
+    pendingChessDrawClaim = null;
     var matching = selectedChessMoves.find(function (move) { return move.to === index; });
     if (selectedChessSquare >= 0 && matching) {
       if (matching.promotion) {
         pendingChessPromotion = { from: selectedChessSquare, to: index };
         renderChessBoard(state, currentRoom, isMyTurn);
       } else {
+        if (stageDrawClaimByMove({ from: selectedChessSquare, to: index, promotion: matching.promotion || null }, state, isMyTurn)) return;
         var args = { p_from: selectedChessSquare, p_to: index, p_promotion: null };
         selectedChessSquare = -1; selectedChessMoves = [];
         submitMatchAction('ludo_chess_move', args);
@@ -1248,6 +1268,7 @@
   function renderChessBoard(state, room, isMyTurn, reviewMode) {
     var chess = window.LudoChess;
     if (!chess || !state || typeof state.board !== 'string' || state.board.length !== 64) return;
+    if (pendingChessDrawClaim && (!room || pendingChessDrawClaim.roomId !== room.id || !room.matchState || pendingChessDrawClaim.version !== Number(room.matchState.version))) pendingChessDrawClaim = null;
     var board = $('online-chess-board');
     board.setAttribute('aria-readonly', String(!!reviewMode));
     var myMember = room && Array.isArray(room.roster) ? room.roster.find(function (member) { return member.user_id === (currentUser && currentUser.id); }) : null;
@@ -1271,13 +1292,18 @@
     if (!reviewMode) {
       $('online-chess-status').textContent = state.phase === 'over'
         ? chessResultLabel(state, room)
-        : chessSeatName(room, state.turn) + (isMyTurn ? ' · your move' : ' · waiting for their move') + (state.check ? ' · Check!' : '');
+        : chessSeatName(room, state.turn) + (isMyTurn ? ' · your move' : ' · waiting for their move') + (state.check ? ' · Check!' : '') + (pendingChessDrawClaim ? ' · choose whether to claim or play the intended move' : '');
       $('online-chess-result').textContent = state.phase === 'over'
         ? chessResultLabel(state, room) + '. Match saved to online history.'
-        : 'Standard chess rules · Red moves first · Select a piece, then a highlighted square.';
+        : pendingChessDrawClaim
+          ? 'This intended move reaches a claimable draw. Claiming ends the game before the move; choose Play intended move to continue instead.'
+          : 'Standard chess rules · Red moves first · Select a piece, then a highlighted square.';
     }
     celebrateChessWin(state, room);
-    $('online-chess-claim-draw').classList.toggle('hidden', !!reviewMode || state.phase !== 'active' || !isMyTurn || pendingMatchAction || !chess.canClaimDraw(state));
+    var claimButton = $('online-chess-claim-draw');
+    claimButton.textContent = pendingChessDrawClaim ? 'Claim draw by intended move' : 'Claim draw';
+    claimButton.classList.toggle('hidden', !!reviewMode || state.phase !== 'active' || !isMyTurn || pendingMatchAction || (!pendingChessDrawClaim && !chess.canClaimDraw(state)));
+    $('online-chess-play-claimable-move').classList.toggle('hidden', !!reviewMode || state.phase !== 'active' || !isMyTurn || pendingMatchAction || !pendingChessDrawClaim);
     $('online-chess-resign').classList.toggle('hidden', !!reviewMode || state.phase !== 'active' || !!pendingMatchAction);
     $('online-chess-promotion').classList.toggle('hidden', !!reviewMode || !pendingChessPromotion || !!pendingMatchAction);
     board.replaceChildren();
@@ -1532,6 +1558,7 @@
     nextClassicRoomButton.disabled = creatingClassicNextRoom || !client || !currentUser;
     nextClassicRoomButton.textContent = creatingClassicNextRoom ? 'Creating invite room…' : 'Create another Classic room';
     $('online-chess-claim-draw').disabled = !isSynchronized;
+    $('online-chess-play-claimable-move').disabled = !isSynchronized;
     $('online-chess-resign').disabled = !isSynchronized;
     $('online-chess-promotion').querySelectorAll('[data-promotion]').forEach(function (button) { button.disabled = !isSynchronized; });
     if (isChess) {
@@ -1867,7 +1894,7 @@
       roomRestorePromise = null;
       roomRestoreUserId = '';
       roomRestoreRoomId = '';
-      selectedChessSquare = -1; selectedChessMoves = []; pendingChessPromotion = null;
+      selectedChessSquare = -1; selectedChessMoves = []; pendingChessPromotion = null; pendingChessDrawClaim = null;
       classicPlayViewDismissed = false;
       chessMoveHistoryCache = { roomId: '', version: null, rows: [], captures: [] };
       chessReviewCache = { roomId: '', version: null, timeline: null };
@@ -2341,11 +2368,34 @@
       button.addEventListener('click', function () {
         if (!pendingChessPromotion || pendingMatchAction) return;
         var move = pendingChessPromotion; pendingChessPromotion = null;
+        if (stageDrawClaimByMove({ from: move.from, to: move.to, promotion: button.dataset.promotion }, currentRoom && currentRoom.matchState && currentRoom.matchState.state, true)) return;
         selectedChessSquare = -1; selectedChessMoves = [];
         submitMatchAction('ludo_chess_move', { p_from: move.from, p_to: move.to, p_promotion: button.dataset.promotion });
       });
     });
-    $('online-chess-claim-draw').addEventListener('click', function () { submitMatchAction('claim_ludo_chess_draw', {}); });
+    $('online-chess-claim-draw').addEventListener('click', function () {
+      var claim = pendingChessDrawClaim;
+      if (!claim) return submitMatchAction('claim_ludo_chess_draw', {});
+      if (!currentRoom || !currentRoom.matchState || claim.roomId !== currentRoomId || claim.version !== Number(currentRoom.matchState.version)) {
+        pendingChessDrawClaim = null;
+        renderMatch();
+        return announce('The position changed before the draw claim. Review the latest board and try again.', true);
+      }
+      pendingChessDrawClaim = null;
+      selectedChessSquare = -1; selectedChessMoves = [];
+      submitMatchAction('claim_ludo_chess_draw_by_move', { p_from: claim.from, p_to: claim.to, p_promotion: claim.promotion });
+    });
+    $('online-chess-play-claimable-move').addEventListener('click', function () {
+      var move = pendingChessDrawClaim;
+      if (!move || !currentRoom || !currentRoom.matchState || move.roomId !== currentRoomId || move.version !== Number(currentRoom.matchState.version)) {
+        pendingChessDrawClaim = null;
+        renderMatch();
+        return announce('The position changed before the move. Review the latest board and try again.', true);
+      }
+      pendingChessDrawClaim = null;
+      selectedChessSquare = -1; selectedChessMoves = [];
+      submitMatchAction('ludo_chess_move', { p_from: move.from, p_to: move.to, p_promotion: move.promotion });
+    });
     $('online-chess-offer-draw').addEventListener('click', function () { submitMatchAction('offer_ludo_chess_draw', {}); });
     $('online-chess-accept-draw').addEventListener('click', function () { submitMatchAction('respond_ludo_chess_draw', { p_response: 'accept' }); });
     $('online-chess-decline-draw').addEventListener('click', function () { submitMatchAction('respond_ludo_chess_draw', { p_response: 'decline' }); });
