@@ -1,0 +1,289 @@
+/* ===================== v1.8.0 Expensive feel · Token Skins · Trails · Capture · Token Vault =====================
+   Original Crossfour art. WebView-safe: no CSS filter / 3D on the interactive token buttons — depth comes from SVG gradients.
+   Seat colour always lives on the base band (.sk-band), so every skin stays readable in play. */
+.pc { width: calc(var(--cell) * .6); height: calc(var(--cell) * .98); margin: calc(var(--cell) * -.78) 0 0 calc(var(--cell) * -.3); }
+.pc, .pc *, .pc[data-evo] .gem-token, .pc.can .gem-token, .pc.sel .gem-token, .pc.done .gem-token, .pc.is-frozen .gem-token { filter: none !important; }
+/* calmer light: soft internal core + faint aura instead of a big halo */
+.pc .jugnu { opacity: calc(.12 * var(--evo-glow, 1)); width: 112%; height: 92%; animation-name: jugnu-soft; }
+@keyframes jugnu-soft { 0%, 100% { opacity: calc(.08 * var(--evo-glow, 1)); } 50% { opacity: calc(.16 * var(--evo-glow, 1)); } }
+.pc .gem-jugnu-glow, .pc[data-evo] .gem-jugnu-glow { opacity: calc(.14 * var(--evo-glow, 1)); animation: none; mix-blend-mode: normal; }
+.pc .gem-core { opacity: .62; animation-name: gem-core-soft; }
+@keyframes gem-core-soft { 0%, 100% { opacity: .45; } 50% { opacity: .72; } }
+.pc .gem-glint { opacity: .82; } .pc .gem-glint-soft { opacity: .34; } .pc .gem-spec { opacity: .8; }
+.pc .gem-sheen { opacity: calc(.62 * var(--evo-gloss, 1)); mix-blend-mode: normal; }
+.pc .gem-rim { stroke-width: 1.25; }
+.pc .gem-pad { fill-opacity: .14; stroke-opacity: .4; }
+.pc .gem-shadow { opacity: 1; }
+/* subtle but clear selection: thin white ring + seat-colour line, gentle breathe, no glow blob */
+.pc.is-turn::before { inset: -8% -20%; border-width: 1.5px; border-color: rgba(255,255,255,.85); box-shadow: 0 0 0 1.5px var(--pc), 0 2px 4px rgba(0,0,0,.22); animation: ring-breathe 1.4s ease-in-out infinite; }
+.pc.sel::before { inset: -16% -26%; border-radius: 46% / 30%; border: 2px solid #fff; box-shadow: 0 0 0 2px var(--accent), 0 3px 6px rgba(0,0,0,.28); animation: ring-breathe 1s ease-in-out infinite; }
+@keyframes ring-breathe { 0%, 100% { transform: scale(.97); opacity: .95; } 50% { transform: scale(1.03); opacity: .7; } }
+.pc.done::after { box-shadow: none; border-color: rgba(255,220,120,.45); }
+.pc.is-shielded { box-shadow: 0 0 0 2px #8fe0ff, 0 3px 6px rgba(0,0,0,.35); }
+.pc.is-vine { box-shadow: 0 0 0 2px #d4af37, 0 0 10px 2px rgba(63,174,90,.8), 0 3px 6px rgba(0,0,0,.35); }
+/* ---- skin layers ---- */
+.pc .sk-band { fill: var(--pcband, var(--pc)); stroke: var(--pcrim2); stroke-width: .45; }
+.pc .sk-band-hi { fill: none; stroke: var(--pcbandhi, #fff); stroke-width: .5; opacity: .7; stroke-linecap: round; }
+.pc[data-skin="classic"] .sk-band { fill-opacity: .55; }
+.pc .sk-crown { fill: #ffd34d; stroke: #8a5c0c; stroke-width: .35; stroke-linejoin: round; }
+.pc .sk-vine { fill: none; stroke: #3fae5a; stroke-width: .6; stroke-linecap: round; stroke-linejoin: round; }
+.pc .sk-laurel { fill: none; stroke: #ffd34d; stroke-width: .4; stroke-linecap: round; }
+.pc .sk-crown-gem { fill: var(--pcband, #e33); stroke: #fff6c8; stroke-width: .2; }
+.pc .sk-filigree { fill: none; stroke: #ffe28a; stroke-width: .4; opacity: .85; stroke-linecap: round; }
+.pc .sk-facet { fill: none; stroke: #fff; stroke-width: .32; opacity: .55; stroke-linejoin: round; }
+.pc .sk-facet-gem { stroke: #fff; opacity: .6; fill: var(--pcgem); fill-opacity: .35; }
+.pc .sk-inlay { fill: var(--pcgem); stroke: rgba(255,255,255,.75); stroke-width: .3; }
+.pc .sk-asterism { fill: none; stroke: #fff; stroke-width: .38; opacity: .72; stroke-linecap: round; }
+.pc .sk-prism { fill: #fff; opacity: .9; animation: sk-twinkle 2.6s ease-in-out infinite; }
+.pc .sk-prism-b { animation-delay: 1.2s; fill: #cfe9ff; }
+.pc .sk-nebula { fill: var(--pcband); opacity: .55; }
+.pc .sk-nebula-b { fill: #a46bff; opacity: .45; }
+.pc .sk-stars circle { fill: #fff; }
+.pc .sk-stars { animation: sk-twinkle 2.2s ease-in-out infinite; }
+.pc .sk-stars-b { animation-delay: 1.1s; }
+@keyframes sk-twinkle { 0%, 100% { opacity: .35; } 50% { opacity: 1; } }
+.pc .sk-flame { fill: #ff7a1a; opacity: .82; transform-origin: 12px 27px; animation: sk-flicker 1.1s ease-in-out infinite; }
+.pc .sk-flame-core { fill: #ffd27a; opacity: .92; transform-origin: 12px 27px; animation: sk-flicker 0.8s ease-in-out infinite reverse; }
+@keyframes sk-flicker { 0%, 100% { transform: scale(1, 1); } 50% { transform: scale(.94, 1.06); } }
+.pc .sk-circuit { fill: none; stroke: var(--pcneon); stroke-width: .55; stroke-linecap: round; stroke-linejoin: round; animation: sk-neon 1.8s ease-in-out infinite; }
+.pc .sk-nodes circle { fill: #fff; stroke: var(--pcneon); stroke-width: .35; }
+@keyframes sk-neon { 0%, 100% { opacity: .65; } 50% { opacity: 1; } }
+.pc .sk-sweep { fill: #fff; opacity: .32; animation: sk-sweep 3.2s ease-in-out infinite; }
+@keyframes sk-sweep { 0% { transform: rotate(18deg) translateX(-4px); opacity: 0; } 20% { opacity: .36; } 55% { transform: rotate(18deg) translateX(34px); opacity: 0; } 100% { transform: rotate(18deg) translateX(34px); opacity: 0; } }
+.pc .sk-sweep { transform-box: view-box; transform-origin: 12px 18px; }
+.pc .sk-crest { fill: #fff4ff; stroke: #7b4bc4; stroke-width: .3; }
+.pc .sk-iris { fill: none; stroke: #ffd6f5; stroke-width: .45; opacity: .7; }
+.pc[data-skin="diamond"] .gem-body { stroke: rgba(255,255,255,.95); }
+.pc[data-skin="cyber"] .gem-rim { stroke-width: 1.4; }
+/* capture: attacker bounce (transform on an inner layer, never the positioned button) */
+.pc.cap-bounce .gem-token { animation: cap-bounce .5s cubic-bezier(.3,1.6,.5,1) both; transform-origin: 50% 95%; }
+@keyframes cap-bounce { 0% { transform: scale(1, 1); } 30% { transform: scale(1.12, .88); } 60% { transform: scale(.94, 1.08) translateY(-8%); } 100% { transform: none; } }
+/* ---- move trails ---- */
+.trail { position: absolute; width: 6px; height: 6px; margin: -3px 0 0 -3px; border-radius: 50%; pointer-events: none; background: var(--rc, #fff); opacity: 0; animation: trail-rise .5s ease-out forwards; }
+@keyframes trail-rise { 0% { transform: translate(0, 0) scale(1); opacity: .8; } 100% { transform: translate(var(--dx, 0), var(--dy, -8px)) scale(.3); opacity: 0; } }
+.trail-default { opacity: 0; width: 5px; height: 5px; background: color-mix(in srgb, var(--rc, #fff) 60%, #fff); }
+.trail-fire { width: 7px; height: 9px; border-radius: 50% 50% 45% 45% / 60% 60% 40% 40%; background: radial-gradient(circle at 50% 70%, #fff3b0 0%, #ffb02e 40%, #ff4a12 80%, transparent 100%); }
+.trail-frost { width: 7px; height: 7px; border-radius: 2px; background: none; }
+.trail-frost::before, .trail-frost::after { content: ''; position: absolute; left: 50%; top: 0; width: 1.4px; height: 100%; margin-left: -.7px; background: #e9fbff; }
+.trail-frost::after { transform: rotate(90deg); }
+.trail-electric { width: 3px; height: 12px; border-radius: 1px; background: linear-gradient(#fff, #6ff3ff); transform: rotate(25deg); animation-name: trail-zap; animation-duration: .32s; }
+@keyframes trail-zap { 0% { opacity: 1; transform: rotate(25deg) scaleY(1); } 50% { opacity: .3; } 100% { opacity: 0; transform: translate(var(--dx, 0), var(--dy, -6px)) rotate(-20deg) scaleY(.4); } }
+.trail-stars { width: 6px; height: 6px; background: #fff; clip-path: polygon(50% 0, 62% 38%, 100% 50%, 62% 62%, 50% 100%, 38% 62%, 0 50%, 38% 38%); }
+.trail-gold { width: 5px; height: 5px; background: radial-gradient(circle, #fff6c8, #ffc83a 60%, #a8740c); }
+.trail-mythic { width: 6px; height: 6px; background: linear-gradient(135deg, #ff9ae6, #9ad8ff, #fff4a8); }
+/* ---- capture (≤ .75s total) ---- */
+.cap-impact { position: absolute; width: calc(var(--cell) * 1.1); height: calc(var(--cell) * 1.1); margin: calc(var(--cell) * -.55) 0 0 calc(var(--cell) * -.55); border-radius: 50%; pointer-events: none;
+  background: radial-gradient(circle, #fff 0%, color-mix(in srgb, var(--rc, #fff) 60%, transparent) 40%, transparent 70%); animation: cap-impact .32s ease-out forwards; }
+@keyframes cap-impact { 0% { transform: scale(.3); opacity: 1; } 100% { transform: scale(1.3); opacity: 0; } }
+.cap-wave { position: absolute; width: calc(var(--cell) * 2.2); height: calc(var(--cell) * 2.2); margin: calc(var(--cell) * -1.1) 0 0 calc(var(--cell) * -1.1); border-radius: 50%; pointer-events: none;
+  border: 2px solid var(--rc, #fff); animation: cap-wave .55s cubic-bezier(.2,.8,.3,1) forwards; }
+@keyframes cap-wave { 0% { transform: scale(.2); opacity: .9; } 100% { transform: scale(1.15); opacity: 0; } }
+.cap-pop { position: absolute; width: calc(var(--cell) * .5); height: calc(var(--cell) * .8); margin: calc(var(--cell) * -.62) 0 0 calc(var(--cell) * -.25); border-radius: 46% 46% 38% 38% / 34% 34% 30% 30%; pointer-events: none;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--rc) 50%, #fff), var(--rc)); animation: cap-pop .45s ease-in forwards; }
+@keyframes cap-pop { 0% { transform: scale(1); opacity: 1; } 35% { transform: scale(1.22, .82); opacity: 1; } 100% { transform: scale(.1) translateY(-40%); opacity: 0; } }
+.cap-spark { position: absolute; width: 5px; height: 5px; margin: -2.5px 0 0 -2.5px; pointer-events: none; background: #ffe38a; opacity: 0;
+  clip-path: polygon(50% 0, 62% 38%, 100% 50%, 62% 62%, 50% 100%, 38% 62%, 0 50%, 38% 38%); animation: cap-spark .42s ease-out forwards; }
+@keyframes cap-spark { 0% { transform: translate(0, 0) scale(.4); opacity: 1; } 100% { transform: translate(var(--dx), var(--dy)) scale(1.1); opacity: 0; } }
+/* ---- skins grid + Token Vault ---- */
+.vault-prev { position: relative; width: 60px; height: 80px; flex: 0 0 60px; border-radius: 14px; display: grid; place-items: center;
+  background: radial-gradient(circle at 45% 30%, rgba(255,255,255,.14), rgba(0,0,0,.28) 75%); }
+.vault-prev .pc-prev { position: relative; left: auto; top: auto; margin: 0; width: 40px; height: 66px; transform: none; display: block; pointer-events: none; }
+.rarity-chip { display: inline-block; padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 800; color: var(--rar, #aab6c4); border: 1px solid var(--rar, #aab6c4); background: color-mix(in srgb, var(--rar, #aab6c4) 14%, transparent); }
+.vault-link-row { grid-column: 1 / -1; display: flex; gap: 8px; align-items: center; justify-content: space-between; }
+.vault-link-row .note { margin: 0; flex: 1; }
+.vault-list { display: flex; flex-direction: column; gap: 8px; max-height: 64vh; overflow-y: auto; }
+.vault-row { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 14px; background: var(--surface); border: 1.5px solid transparent; border-left: 4px solid var(--rar, transparent); }
+.vault-row.on { border-color: var(--accent); }
+.vault-row.locked .vault-prev { opacity: .78; }
+.vault-row.r-common { --rar: #aab6c4; } .vault-row.r-rare { --rar: #4fa8ff; } .vault-row.r-epic { --rar: #b678ff; } .vault-row.r-legendary { --rar: #ffb02e; } .vault-row.r-mythic { --rar: #ff6fb5; }
+.vault-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: 12.5px; }
+.vault-name { display: flex; gap: 6px; align-items: center; font-size: 14px; }
+.vault-own { color: #4fd18b; font-weight: 800; }
+.vault-lock { color: var(--muted); }
+.vault-prog { color: var(--muted); font-size: 11px; }
+.vault-stats { display: flex; gap: 10px; white-space: nowrap; font-size: 11.5px; color: var(--muted); }
+.vault-row .btn { flex: 0 0 auto; min-width: 82px; padding: 8px 10px; font-size: 13px; }
+.tskin .btn { width: 100%; }
+@media (prefers-reduced-motion: reduce) {
+  .trail, .cap-impact, .cap-wave, .cap-pop, .cap-spark { animation: none !important; opacity: 0 !important; }
+  .pc .sk-flame, .pc .sk-flame-core, .pc .sk-stars, .pc .sk-prism, .pc .sk-circuit, .pc .sk-sweep, .pc .jugnu, .pc .gem-core, .pc.cap-bounce .gem-token { animation: none !important; }
+  .pc .sk-sweep { opacity: 0; }
+  .pc.is-turn::before, .pc.sel::before { animation: none !important; }
+}
+
+/* ---- v1.8.2 match summary ---- */
+.r-summary { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin: 8px 0 4px; }
+.r-chip { display: flex; flex-direction: column; align-items: center; padding: 6px 2px; border-radius: 12px; background: var(--surface); border: 1px solid var(--surface-edge); opacity: .7; }
+.r-chip.on { opacity: 1; border-color: rgba(244,183,64,.55); }
+.r-chip b { font-size: 17px; line-height: 1.1; } .r-chip small { font-size: 10.5px; color: var(--muted); }
+.r-chip.on b { animation: rChipPop .42s ease-out both; }
+@keyframes rChipPop { from { transform: scale(.6); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+.r-progress { display: flex; flex-direction: column; gap: 6px; margin: 4px 0 8px; }
+.r-unlock { padding: 7px 10px; border-radius: 12px; font-weight: 700; font-size: 13px; background: linear-gradient(120deg, rgba(244,183,64,.22), rgba(255,111,181,.14)); border: 1px solid rgba(244,183,64,.5); }
+.r-unlock span { color: #f4b740; }
+.r-goal { padding: 7px 10px; border-radius: 12px; background: var(--surface); border: 1px solid var(--surface-edge); font-size: 13px; }
+.r-goal-top { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 5px; } .r-goal-top small { color: var(--muted); }
+.r-goal .lvl-bar { display: block; }
+.r-daily { display: flex; justify-content: space-between; gap: 8px; align-items: center; width: 100%; padding: 8px 10px; border-radius: 12px; font: inherit; font-size: 13px; color: inherit; text-align: left;
+  background: rgba(80,220,255,.07); border: 1px solid rgba(80,220,255,.32); cursor: pointer; }
+.r-daily.ready { border-color: #6ff2ff; background: rgba(111,242,255,.16); }
+.r-daily b { white-space: nowrap; }
+@media (prefers-reduced-motion: reduce) { .r-chip.on b { animation: none; } }
+
+/* ---- v1.8.2 light-theme pass: Daily, Vault, result summary ---- */
+body.light .dcell { background: rgba(214,51,170,.06); border-color: rgba(176,40,140,.3); color: #2a2230; }
+body.light .dcell.big { background: linear-gradient(130deg, rgba(222,160,30,.18), rgba(214,51,170,.1)); border-color: rgba(176,120,10,.55); }
+body.light .dcell.now { border-color: #0a8fa6; box-shadow: 0 0 0 2px rgba(10,143,166,.3); }
+body.light .dcell.got { opacity: .55; } body.light .dcell i { color: #11804a; }
+body.light .daily-chal, body.light .r-daily { background: rgba(10,143,166,.07); border-color: rgba(10,120,140,.35); color: #1d2a33; }
+body.light .r-daily.ready { border-color: #0a8fa6; background: rgba(10,143,166,.16); }
+body.light .daily-dot { color: #0a8fa6; }
+body.light .vault-row { background: rgba(0,0,0,.04); color: #23262c; }
+body.light .vault-row.on { border-color: var(--accent); background: rgba(0,0,0,.06); }
+body.light .vault-own { color: #11804a; }
+body.light .vault-prev { background: radial-gradient(circle at 50% 35%, #ffffff, #dfe3ea); }
+body.light .r-unlock { color: #3a2a06; border-color: rgba(176,120,10,.55); } body.light .r-unlock span { color: #b07a0a; }
+body.light .r-chip.on { border-color: rgba(176,120,10,.55); }
+
+/* ---- v1.8.4 Skin Mastery + light Daily track ---- */
+.vault-mastery { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); }
+.m-stars { display: inline-flex; gap: 1px; letter-spacing: 0; }
+.m-stars i { font-style: normal; font-size: 13px; color: rgba(255,255,255,.22); }
+.m-stars i.on { color: #f4b740; }
+body.light .m-stars i { color: rgba(0,0,0,.18); } body.light .m-stars i.on { color: #b07a0a; }
+body.light .chal-bar { background: rgba(0,0,0,.12); }
+
+/* ---- v1.8.5 entry-fee explainer ---- */
+.fee-explainer { margin: 6px 0 2px; font-size: 12.5px; border-radius: 12px; background: var(--surface); border: 1px solid var(--surface-edge); padding: 6px 10px; }
+.fee-explainer summary { cursor: pointer; font-weight: 700; color: var(--accent); min-height: 32px; display: flex; align-items: center; }
+.fee-explainer ul { margin: 4px 0 4px 16px; padding: 0; color: var(--muted); line-height: 1.45; }
+body.light .fee-explainer summary { color: #7a5408; }
+
+/* ---- v1.8.9 tips, friendly Pass & Play note, low-end mode ---- */
+.tip-card { position: fixed; left: 12px; right: 12px; top: calc(env(safe-area-inset-top, 0px) + 64px); z-index: 70; max-width: 460px; margin: 0 auto;
+  padding: 12px 14px; border-radius: 16px; background: rgba(22,28,38,.97); color: #eef4fb; border: 1px solid rgba(244,183,64,.55);
+  box-shadow: 0 14px 34px rgba(0,0,0,.45); display: grid; gap: 6px; animation: tipIn .28s ease-out both; }
+.tip-card b { color: #f4b740; font-size: 14px; } .tip-card p { margin: 0; font-size: 13px; line-height: 1.45; }
+.tip-card .btn { justify-self: end; min-height: 40px; padding: 8px 16px; }
+@keyframes tipIn { from { opacity: 0; transform: translateY(-12px); } to { opacity: 1; transform: none; } }
+body.light .tip-card { background: rgba(255,253,248,.98); color: #23262c; border-color: rgba(176,120,10,.55); } body.light .tip-card b { color: #8a5a06; }
+.r-practice { margin: 4px 0; padding: 6px 10px; border-radius: 10px; background: var(--surface); text-align: center; }
+body.lowfx .overlay, body.lowfx .overlay .panel { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
+body.lowfx .confetti-piece:nth-child(n+13) { display: none; }
+@media (prefers-reduced-motion: reduce) { .tip-card { animation: none; } }
+
+/* v1.9.0 */
+.practice-note{border:1px solid rgba(255,196,64,.45);background:rgba(255,196,64,.10);border-radius:12px;padding:10px 12px;margin:8px 0}
+.practice-note b{color:#f5b93a}
+body.light .practice-note b,.light .practice-note b{color:#9a6200}
+#settings .reset-tips-row{display:flex;align-items:center;justify-content:space-between;gap:10px}
+#settings .reset-tips-row>span{flex:1 1 auto;min-width:0}
+#settings .reset-tips-row .btn{flex:0 0 auto;width:auto;min-width:0;max-width:45%;padding:8px 14px;white-space:nowrap;margin:0}
+
+/* v1.9.1 move speed + recent matches */
+#settings .move-speed-row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+#settings .move-speed-row>span{flex:1 1 140px;min-width:0}
+#settings .move-speed-row .seg{flex:0 0 auto}
+#settings .move-speed-row .seg button{padding:7px 10px;min-height:36px}
+#settings .move-speed-row .seg button:disabled{opacity:.45}
+.match-history{margin:14px 0 6px}
+.match-history h4{margin:0 0 8px}
+.history-list{list-style:none;margin:0;padding:0;display:grid;gap:6px;max-height:280px;overflow:auto}
+.history-item{display:grid;grid-template-columns:44px 1fr auto;align-items:center;gap:10px;padding:8px 10px;border-radius:12px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.08)}
+.history-item.won .history-place{color:#f5b93a}
+.history-place{font-weight:800;text-align:center}
+.history-copy{display:flex;flex-direction:column;min-width:0}
+.history-copy b{font-size:.92em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.history-copy small{opacity:.7}
+.history-reward{display:flex;flex-direction:column;align-items:flex-end;gap:3px;font-size:.82em;white-space:nowrap}
+.history-tag{font-size:.78em;font-weight:800;letter-spacing:.04em;text-transform:uppercase;color:#2a1c00;background:#f5b93a;border-radius:999px;padding:2px 8px}
+.history-item.practice{border-color:rgba(245,185,58,.35)}
+body.light .history-item{background:rgba(0,0,0,.04);border-color:rgba(0,0,0,.1)}
+
+/* v1.9.1: keep particle churn from invalidating layout outside the effects layer */
+#fx{contain:layout style}
+
+/* v1.9.2 landing ripple restarts in the same frame: alternate keyframe names (identical motion) */
+.pc.land.land-b::after { animation-name: gem-ripple-b; }
+@keyframes gem-ripple-b { from { opacity: .72; transform: scale(.58); box-shadow: 0 0 6px var(--pc); } to { opacity: 0; transform: scale(1.42); box-shadow: 0 0 14px var(--pc); } }
+@media (prefers-reduced-motion: reduce) { .pc.land.land-b::after { animation: none !important; } }
+
+/* v1.9.2 history filters */
+.history-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px}
+.history-head h4{margin:0}
+.history-head .btn{width:auto;flex:0 0 auto;padding:6px 12px;margin:0}
+.history-head .btn:disabled{opacity:.45}
+.history-filter{margin:0 0 8px;flex:none}
+
+/* ---- CSS polish pass: focus, touch targets, contrast, small screens, low-fx ---- */
+/* Keyboard focus for every interactive element this file styles (house ring, as in style.css). */
+.vault-row .btn:focus-visible, .tskin .btn:focus-visible, .r-daily:focus-visible,
+.fee-explainer summary:focus-visible, .tip-card .btn:focus-visible,
+.history-head .btn:focus-visible, .history-filter button:focus-visible,
+#settings .reset-tips-row .btn:focus-visible, #settings .move-speed-row .seg button:focus-visible {
+  outline: 3px solid #9ad9ff; outline-offset: 2px;
+}
+body.light .vault-row .btn:focus-visible, body.light .tskin .btn:focus-visible, body.light .r-daily:focus-visible,
+body.light .fee-explainer summary:focus-visible, body.light .tip-card .btn:focus-visible,
+body.light .history-head .btn:focus-visible, body.light .history-filter button:focus-visible,
+body.light #settings .reset-tips-row .btn:focus-visible, body.light #settings .move-speed-row .seg button:focus-visible {
+  outline-color: #1d5f96;
+}
+/* Comfortable touch targets (were ~32-40px tall). */
+.vault-row .btn, .tip-card .btn, .r-daily, .history-head .btn,
+#settings .reset-tips-row .btn, #settings .move-speed-row .seg button { min-height: 44px; }
+.fee-explainer summary { min-height: 44px; }
+.r-daily { transition: transform .08s ease, border-color .15s ease, background .15s ease; }
+.r-daily:active { transform: scale(.99); }
+/* Selected vault row keeps its rarity stripe (border-color was repainting the left edge accent). */
+.vault-row.on { border-left-color: var(--rar, var(--accent)); background: color-mix(in srgb, var(--accent) 7%, var(--surface)); }
+body.light .vault-row.on { border-left-color: var(--rar, var(--accent)); }
+/* Rarity colours were tuned for the dark theme; darken them on light so chips/stripes stay readable. */
+body.light .vault-row.r-common { --rar: #5b6675; } body.light .vault-row.r-rare { --rar: #1668b4; }
+body.light .vault-row.r-epic { --rar: #7434c9; } body.light .vault-row.r-legendary { --rar: #96600a; }
+body.light .vault-row.r-mythic { --rar: #b81d6b; }
+/* Dimmed secondary text was dropping under comfortable contrast. */
+.r-chip { opacity: .88; }
+.history-copy small { opacity: .85; }
+.m-stars i { color: rgba(255,255,255,.38); }
+body.light .m-stars i { color: rgba(0,0,0,.32); }
+.practice-note { line-height: 1.45; }
+.vault-name { flex-wrap: wrap; min-width: 0; }
+.vault-info { overflow-wrap: break-word; }
+/* Scrolling lists should not chain-scroll the panel behind them. */
+.vault-list, .history-list { overscroll-behavior: contain; scrollbar-gutter: stable; }
+.tip-card { left: max(12px, env(safe-area-inset-left, 0px)); right: max(12px, env(safe-area-inset-right, 0px)); }
+/* Low-end mode: stop the infinite decorative loops. The legal-token ring-breathe is a
+   functional move cue, not decoration, so it keeps breathing even on low-end devices. */
+body.lowfx .pc .sk-flame, body.lowfx .pc .sk-flame-core, body.lowfx .pc .sk-stars, body.lowfx .pc .sk-prism,
+body.lowfx .pc .sk-circuit, body.lowfx .pc .sk-sweep, body.lowfx .pc .jugnu, body.lowfx .pc .gem-core { animation: none !important; }
+body.lowfx .pc .sk-sweep { opacity: 0; }
+/* Small phones: the vault row (preview + info + nowrap stats + button) was cramped at 320/360px. */
+@media (max-width: 380px) {
+  .vault-row { gap: 8px; padding: 8px; }
+  .vault-prev { width: 48px; height: 64px; flex-basis: 48px; border-radius: 12px; }
+  .vault-prev .pc-prev { width: 34px; height: 56px; }
+  .vault-row .btn { min-width: 72px; padding: 8px; }
+  .vault-stats { flex-wrap: wrap; white-space: normal; gap: 4px 8px; }
+  .vault-link-row { flex-wrap: wrap; }
+  .history-item { grid-template-columns: 36px 1fr auto; gap: 8px; padding: 8px; }
+  .r-summary { gap: 4px; }
+  .r-chip { padding: 6px 1px; } .r-chip b { font-size: 15px; }
+  .tip-card { padding: 10px 12px; }
+}
+/* Wider screens: cap list growth so panels stay balanced at 768px+. */
+@media (min-width: 700px) {
+  .vault-list { max-height: min(64vh, 560px); }
+  .history-list { max-height: 340px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .r-daily { transition: none; } .r-daily:active { transform: none; }
+  .vault-list, .history-list { scroll-behavior: auto; }
+}
+/* Forced-colours (Windows HC): box-shadow rings vanish, so restate selection as outlines. */
+@media (forced-colors: active) {
+  .pc.is-turn::before, .pc.sel::before { outline: 2px solid Highlight; outline-offset: 1px; }
+  .vault-row.on, .r-chip.on { outline: 2px solid Highlight; outline-offset: -2px; }
+  .rarity-chip { border-color: ButtonText; color: ButtonText; }
+  .m-stars i.on { color: Highlight; }
+}
