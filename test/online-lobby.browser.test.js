@@ -29,13 +29,51 @@ function startLocalServer() {
     server.listen(0, '127.0.0.1', () => resolve({ server, url: 'http://127.0.0.1:' + server.address().port + '/' }));
   });
 }
+async function testWaitingRoomRestoration(page) {
+  await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
+  await page.evaluate(() => {
+    const roomId = 'resume-waiting-classic';
+    const fixture = {
+      session: { user: { id: 'user-one', email: 'alice@example.test' } },
+      tables: {
+        profiles: [{ id: 'user-one', handle: 'alice123', display_name: 'Alice' }],
+        wallets: [{ user_id: 'user-one', coins: 1250, diamonds: 7 }],
+        rooms: [{ id: roomId, created_by: 'user-one', mode: 'classic', capacity: 2, status: 'waiting', updated_at: '2026-10-04T12:00:00.000Z' }],
+        room_members: [{ room_id: roomId, user_id: 'user-one', seat: 0, role: 'host', ready: true }],
+        room_invites: [{ room_id: roomId, invite_code: 'WAITINGROOM1234' }],
+        match_history: [], match_states: [], ludo_chess_matches: []
+      }
+    };
+    sessionStorage.setItem('crossfour.online.test-fixture', JSON.stringify(fixture));
+    sessionStorage.removeItem('crossfour.online.room');
+  });
+  await page.reload({ waitUntil: 'networkidle0', timeout: 30000 });
+  await page.click('#btn-online');
+  await page.waitForFunction(() => !document.querySelector('#online-room-card').classList.contains('hidden') && document.querySelector('#online-room-mode').textContent.startsWith('Classic · 2 seats'), { timeout: 5000 });
+  assert.equal(await page.$eval('#online-room-mode', el => el.textContent), 'Classic · 2 seats · free', 'restored waiting room shows its mode, seats, and free entry');
+  assert.match(await page.$eval('#online-room-status', el => el.textContent), /Waiting for players/, 'a fresh session restores the existing waiting-room lobby');
+  assert.equal(await page.evaluate(() => sessionStorage.getItem('crossfour.online.room')), 'resume-waiting-classic', 'discovery persists the restored waiting-room ID for subsequent refreshes');
+  assert.equal(await page.$eval('#online-match-panel', el => el.classList.contains('hidden')), true, 'waiting-room recovery does not fabricate an active match state');
+  assert.equal(await page.evaluate(() => window.__mockBackend.channels.some(channel => channel.name === 'crossfour-room-resume-waiting-classic' && !channel.removed)), true, 'the restored waiting room subscribes to its live roster');
+  await page.$eval('#online-room-card', el => el.scrollIntoView({ block: 'start' }));
+  const previewPath = path.resolve(__dirname, '../../artifacts/online-waiting-room-restore/mobile.png');
+  fs.mkdirSync(path.dirname(previewPath), { recursive: true });
+  await page.screenshot({ path: previewPath });
+}
+async function captureRoomPreview(page) {
+  if (!process.env.PREVIEW_DIR) return;
+  await fs.promises.mkdir(process.env.PREVIEW_DIR, { recursive: true });
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.screenshot({ path: path.join(process.env.PREVIEW_DIR, 'mobile.png'), fullPage: true });
+}
 (async () => {
   let localServer = null;
-  let url = process.argv[2];
+  const recoveryOnly = process.argv.includes('--realtime-recovery-only');
+  let url = process.argv.slice(2).find(arg => !arg.startsWith('--'));
   if (!url) { localServer = await startLocalServer(); url = localServer.url; }
   const origin = new URL(url).origin;
   const browser = await puppeteer.launch({
-    executablePath: process.env.CHROME || '/usr/bin/chromium',
+    executablePath: process.env.CHROME || ['/usr/bin/chromium', '/usr/bin/google-chrome', '/usr/bin/chromium-browser'].find(p => require('fs').existsSync(p)),
     headless: 'new',
     args: ['--no-sandbox']
   });
@@ -71,8 +109,9 @@ function startLocalServer() {
       const state = window.__mockBackend = {
         clientCalls: [], authCalls: [], rpcCalls: [], channels: [], authListeners: [],
         removedChannels: 0, activeRoomId: null, failRpc: null, failAuth: null, session: resumeFixture && resumeFixture.session || null,
+        delayRpc: null, delayRpcMs: 0,
         delayNextRead: null,
-        actionResponses: {}, chessActionResponses: {}, rollCount: 0, forceChessStale: false, dropChessResponseAfterCommit: false, dropNextDrawResponseAfterCommit: false,
+        actionResponses: {}, chessActionResponses: {}, championship: null, rollCount: 0, forceChessStale: false, dropChessResponseAfterCommit: false, dropNextDrawResponseAfterCommit: false,
         tables: resumeFixture && resumeFixture.tables || {
           profiles: [
             { id: 'user-one', handle: 'alice123', display_name: 'Alice' },
@@ -130,6 +169,7 @@ function startLocalServer() {
         let patch = null;
         let filters = [];
         let maxRows = null;
+        let rangeBounds = null;
         function matches(row) {
           return filters.every(filter => filter.kind === 'eq'
             ? String(row[filter.field]) === String(filter.value)
@@ -143,7 +183,8 @@ function startLocalServer() {
               return { data: null, error: null };
             }
             const rows = matchedRows.map(row => JSON.parse(JSON.stringify(row)));
-            const limited = maxRows === null ? rows : rows.slice(0, maxRows);
+            const ranged = rangeBounds === null ? rows : rows.slice(rangeBounds.from, rangeBounds.to + 1);
+            const limited = maxRows === null ? ranged : ranged.slice(0, maxRows);
             const result = { data: single ? (limited[0] || null) : limited, error: null };
             if (state.delayNextRead && state.delayNextRead.table === table) {
               const delayMs = state.delayNextRead.ms;
@@ -160,6 +201,7 @@ function startLocalServer() {
           in(field, values) { filters.push({ kind: 'in', field, values }); return builder; },
           order() { return builder; },
           limit(value) { maxRows = value; return builder; },
+          range(from, to) { rangeBounds = { from, to }; return builder; },
           maybeSingle() { return execute(true); },
           then(resolve, reject) { return execute(false).then(resolve, reject); }
         };
@@ -222,18 +264,45 @@ function startLocalServer() {
             from: queryBuilder,
             rpc(name, args) {
               state.rpcCalls.push({ name, args });
+              if (name === 'join_room' && state.delayJoinRoom) {
+                const roomId = 'stale-invite-room';
+                ensureRoom(roomId, 'user-three', 'classic', 2);
+                ensureMember(roomId, 'user-three', 0, 'host', true);
+                ensureMember(roomId, 'user-one', 1, 'member', false);
+                state.delayJoinRoom = false;
+                return new Promise(resolve => { state.completeJoinRoom = () => resolve({ data: { room_id: roomId, status: 'waiting' }, error: null }); });
+              }
               if (state.failRpc === name) return Promise.resolve({ data: null, error: { message: 'The matching service is unavailable.' } });
               let data = {};
-              if (name === 'quick_match') {
+              if (name === 'online_stakes_enabled') {
+                data = { enabled: true, version: 2, championships: true };
+              } else if (name === 'get_my_online_championship') {
+                data = state.championship || { status: 'none' };
+              } else if (name === 'enter_online_championship') {
+                const wallet = state.tables.wallets.find(row => row.user_id === 'user-one');
+                if (!state.championship || state.championship.status === 'none') {
+                  wallet.coins -= args.p_entry_fee;
+                  state.championship = { status: 'waiting', participants: 1, entry_fee: args.p_entry_fee };
+                }
+                data = state.championship;
+              } else if (name === 'leave_online_championship') {
+                const wallet = state.tables.wallets.find(row => row.user_id === 'user-one');
+                const fee = state.championship ? state.championship.entry_fee : 0;
+                wallet.coins += fee;
+                state.championship = null;
+                data = { entry_fee: fee, refunded: true };
+              } else if (name === 'quick_match' || name === 'quick_match_wager') {
                 const roomId = args.p_mode === 'ludo_chess' ? 'quick-chess-room' : 'quick-room';
-                ensureRoom(roomId, 'user-two', args.p_mode, args.p_capacity);
+                const room = ensureRoom(roomId, 'user-two', args.p_mode, args.p_capacity);
+                if (Object.hasOwn(args, 'p_entry_fee')) room.entry_fee = args.p_entry_fee;
                 ensureMember(roomId, 'user-one', 1, 'member', false);
                 ensureMember(roomId, 'user-two', 0, 'host', true);
                 state.activeRoomId = roomId;
                 data = { room_id: roomId, status: 'waiting' };
-              } else if (name === 'create_room') {
+              } else if (name === 'create_room' || name === 'create_wager_room') {
                 const roomId = args.p_mode === 'ludo_chess' ? 'chess-room' : 'host-room';
-                ensureRoom(roomId, 'user-one', args.p_mode, args.p_capacity);
+                const room = ensureRoom(roomId, 'user-one', args.p_mode, args.p_capacity);
+                if (Object.hasOwn(args, 'p_entry_fee')) room.entry_fee = args.p_entry_fee;
                 ensureMember(roomId, 'user-one', 0, 'host', false);
                 ensureMember(roomId, 'user-two', 1, 'member', true);
                 state.activeRoomId = roomId;
@@ -302,6 +371,35 @@ function startLocalServer() {
                 match.state = nextState;
                 data = { room_id: args.p_room_id, action_id: args.p_action_id, duplicate: false, version: match.version, state: nextState };
                 state.emit('match_states', { event: 'UPDATE', new: match });
+              } else if (name === 'expire_grace') {
+                const match = state.tables.match_states.find(row => row.room_id === args.p_room_id);
+                const room = state.tables.rooms.find(row => row.id === args.p_room_id);
+                const grace = match && match.state.grace;
+                if (!grace || Number(grace.until) > Date.now()) {
+                  return Promise.resolve({ data: null, error: { message: 'Reconnect grace has not expired', code: '55000' } });
+                }
+                const abandoned = (match.state.abandoned || []).concat(Number(grace.seat));
+                // The authoritative RPC clears the expired member's
+                // disconnected_at; model that so the multi-seat scheduler
+                // does not retry an already-expired seat.
+                state.tables.room_members.forEach(member => {
+                  if (member.room_id === args.p_room_id && Number(member.seat) === Number(grace.seat)) member.disconnected_at = null;
+                });
+                const nextState = Object.assign({}, match.state, { grace: null, abandoned: Array.from(new Set(abandoned)) });
+                const activeSeats = (nextState.players || []).filter(seat => !nextState.abandoned.includes(Number(seat)) && !(nextState.ranking || []).includes(Number(seat)));
+                if (activeSeats.length < 2) {
+                  nextState.phase = 'over';
+                  nextState.result = 'abandoned';
+                  nextState.turn_deadline = null;
+                  if (room) room.status = 'completed';
+                  const history = state.tables.match_history.find(row => row.room_id === args.p_room_id);
+                  if (history) Object.assign(history, { status: 'completed', result: { result: 'abandoned', state: nextState }, finished_at: new Date().toISOString() });
+                }
+                match.version++;
+                match.state = nextState;
+                data = { room_id: args.p_room_id, version: match.version, state: nextState };
+                state.emit('match_states', { event: 'UPDATE', new: match });
+                if (room) state.emit('rooms', { event: 'UPDATE', new: room });
               } else if (name === 'ludo_chess_move') {
                 const match = state.tables.ludo_chess_matches.find(row => row.room_id === args.p_room_id);
                 const request = { type: 'chess_move', expected_version: args.p_expected_version, from: args.p_from, to: args.p_to, promotion: args.p_promotion };
@@ -385,6 +483,10 @@ function startLocalServer() {
                 state.activeRoomId = null;
                 data = { left: true };
               }
+              if (state.delayRpc === name) {
+                state.delayRpc = null;
+                return new Promise(resolve => setTimeout(() => resolve({ data, error: null }), state.delayRpcMs));
+              }
               return Promise.resolve({ data, error: null });
             },
             channel: makeChannel,
@@ -397,6 +499,12 @@ function startLocalServer() {
 
     await page.goto(url, { waitUntil: 'networkidle0', timeout: 30000 });
     await page.waitForSelector('#home:not(.hidden)');
+    if (process.env.ONLINE_WAITING_ROOM_RESTORE_ONLY === '1') {
+      await testWaitingRoomRestoration(page);
+      assert.deepEqual(errors, [], 'page has no uncaught JavaScript errors during waiting-room recovery');
+      console.log('Online waiting-room restoration browser regression passed.');
+      return;
+    }
     assert.deepEqual(sdkRequests, [], 'offline-first startup does not download the Supabase SDK');
     assert.equal(await page.$eval('#online', el => el.classList.contains('hidden')), true, 'online screen stays hidden at startup');
     for (const [width, height] of [[320, 568], [320, 844], [360, 844], [390, 844]]) {
@@ -457,6 +565,24 @@ function startLocalServer() {
     assert.match(await page.$eval('#online-profile-handle', el => el.textContent), /@alice123/, 'cloud profile handle loads');
     await page.waitForFunction(() => window.__mockBackend.channels.some(channel => channel.name.startsWith('crossfour-wallet-')) && window.__mockBackend.channels.some(channel => channel.name.startsWith('crossfour-profile-')) && window.__mockBackend.channels.some(channel => channel.name.startsWith('crossfour-history-')));
 
+    if (process.env.ONLINE_ROOM_REQUEST_LOCK_ONLY === '1') {
+      const roomRequestCount = await page.evaluate(() => window.__mockBackend.rpcCalls.length);
+      await page.evaluate(() => { window.__mockBackend.delayRpc = 'create_room'; window.__mockBackend.delayRpcMs = 350; });
+      await page.click('#online-create-room');
+      await page.waitForFunction(() => document.querySelector('#online-create-room').disabled && document.querySelector('#online-quick-match').disabled);
+      assert.equal(await page.$eval('#online-create-room', button => button.getAttribute('aria-busy')), 'true', 'room creation exposes its pending state accessibly');
+      await page.evaluate(() => {
+        ['online-create-room', 'online-quick-match'].forEach(id => document.getElementById(id).dispatchEvent(new MouseEvent('click', { bubbles: true })));
+      });
+      await new Promise(resolve => setTimeout(resolve, 60));
+      const overlappingRoomRequests = await page.evaluate(start => window.__mockBackend.rpcCalls.slice(start).map(call => call.name), roomRequestCount);
+      assert.deepEqual(overlappingRoomRequests, ['create_room'], 'rapid repeated create/quick-match events cannot start a second room request');
+      await page.waitForFunction(() => !document.querySelector('#online-room-card').classList.contains('hidden') && document.querySelector('#online-create-room').getAttribute('aria-busy') === null);
+      assert.equal(await page.$eval('#online-create-room', button => button.disabled), false, 'room controls unlock after the server response and room refresh complete');
+      console.log('Online room request single-flight browser regression passed.');
+      return;
+    }
+
     await page.$eval('#online-profile-name', el => { el.value = 'Alice Online'; });
     await page.click('#online-profile-form button[type="submit"]');
     await page.waitForFunction(() => document.querySelector('#online-profile-name').value === 'Alice Online');
@@ -470,9 +596,49 @@ function startLocalServer() {
       state.emit('wallets', { event: 'UPDATE', old: { user_id: 'user-one' }, new: wallet });
     });
     await page.waitForFunction(() => document.querySelector('#online-wallet-coins').textContent === '2,500' && document.querySelector('#online-wallet-diamonds').textContent === '12');
+    if (process.env.ONLINE_ROOM_JOIN_AUTH_GUARD_ONLY === '1') {
+      await page.evaluate(() => { window.__mockBackend.delayJoinRoom = true; });
+      await page.$eval('#online-join-code', el => { el.value = 'CROSSROOM12345678'; });
+      await page.click('#online-join-room');
+      await page.waitForFunction(() => typeof window.__mockBackend.completeJoinRoom === 'function');
+      await page.evaluate(() => {
+        const state = window.__mockBackend;
+        state.session = { user: { id: 'user-two', email: 'bob@example.test' } };
+        state.authListeners.forEach(listener => listener('SIGNED_IN', state.session));
+      });
+      await page.waitForFunction(() => window.__mockBackend.channels.some(channel => channel.name === 'crossfour-profile-user-two'));
+      await page.evaluate(() => window.__mockBackend.completeJoinRoom());
+      await new Promise(resolve => setTimeout(resolve, 100));
+      const staleJoinOutcome = await page.evaluate(() => ({
+        userId: window.__mockBackend.session.user.id,
+        storedRoom: sessionStorage.getItem('crossfour.online.room'),
+        staleRoomChannelCreated: window.__mockBackend.channels.some(channel => channel.name === 'crossfour-room-stale-invite-room')
+      }));
+      assert.equal(staleJoinOutcome.userId, 'user-two', 'the newer signed-in identity remains active');
+      assert.equal(staleJoinOutcome.storedRoom, null, 'a delayed join from the previous account cannot persist a room in the new session');
+      assert.equal(staleJoinOutcome.staleRoomChannelCreated, false, 'a delayed join cannot subscribe the new account to the previous request room');
+      assert.deepEqual(errors, [], 'the auth-switch regression has no uncaught JavaScript errors');
+      console.log('Online room join auth-generation regression passed.');
+      return;
+    }
+
+    await page.waitForFunction(() => !document.querySelector('#online-championship-enter').disabled);
+    await page.select('#online-championship-fee', '100');
+    await page.click('#online-championship-enter');
+    await page.waitForFunction(() => document.querySelector('#online-championship-status').textContent.includes('Waiting for entrants'));
+    await page.waitForFunction(() => document.querySelector('#online-wallet-coins').textContent === '2,400');
+    assert.equal(await page.evaluate(() => window.__mockBackend.rpcCalls.findLast(call => call.name === 'enter_online_championship').args.p_entry_fee), 100, 'Championship entry uses the selected virtual buy-in');
+    assert.equal(await page.$eval('#online-wallet-coins', el => el.textContent), '2,400', 'server-held Championship entry is reflected in the cloud wallet');
+    await page.click('#online-championship-leave');
+    await page.waitForFunction(() => document.querySelector('#online-championship-status').textContent.startsWith('Eight signed-in players'));
+    await page.waitForFunction(() => document.querySelector('#online-wallet-coins').textContent === '2,500');
+    assert.equal(await page.$eval('#online-wallet-coins', el => el.textContent), '2,500', 'leaving while waiting refunds the selected cloud-coin entry');
 
     await page.click('#online-quick-match');
-    await page.waitForFunction(() => !document.querySelector('#online-room-card').classList.contains('hidden') && document.querySelector('#online-room-mode').textContent === 'Classic · 2 seats');
+    await page.waitForFunction(() => !document.querySelector('#online-room-card').classList.contains('hidden') && document.querySelector('#online-room-mode').textContent.startsWith('Classic · 2 seats'));
+    assert.equal(await page.$eval('#online-room-entry', el => el.classList.contains('hidden')), true, 'room-entry actions are hidden while a table is open');
+    assert.equal(await page.$eval('#online-room-entry-note', el => !el.classList.contains('hidden')), true, 'the user is told to leave the current table before matchmaking again');
+    await captureRoomPreview(page);
     assert.match(await page.$eval('#online-room-roster', el => el.textContent), /Alice Online[\s\S]*Bob/, 'matchmaking loads a room roster with cloud names');
     await page.evaluate(() => {
       const state = window.__mockBackend;
@@ -487,27 +653,139 @@ function startLocalServer() {
 
     await page.click('#online-leave-room');
     await page.waitForFunction(() => document.querySelector('#online-room-card').classList.contains('hidden'));
+    assert.equal(await page.$eval('#online-room-entry', el => !el.classList.contains('hidden')), true, 'leaving a room restores matchmaking and invite controls');
+    assert.equal(await page.$eval('#online-room-entry-note', el => el.classList.contains('hidden')), true, 'the room-entry note disappears after leaving');
     await page.click('#online-create-room');
     await page.waitForFunction(() => !document.querySelector('#online-room-card').classList.contains('hidden') && document.querySelector('#online-invite-code').value === 'HOSTROOM12345678');
+    assert.equal(await page.$eval('#online-room-entry', el => el.classList.contains('hidden')), true, 'creating a room also hides other room-entry actions');
+    if (process.env.ROOM_ENTRY_ONLY) {
+      await page.click('#online-leave-room');
+      await page.waitForFunction(() => document.querySelector('#online-room-card').classList.contains('hidden'));
+      assert.equal(await page.$eval('#online-room-entry', el => !el.classList.contains('hidden')), true, 'leaving a created room restores the room-entry actions');
+      await page.$eval('#online-join-code', el => { el.value = ' invite-room-code '; });
+      await page.click('#online-join-room');
+      await page.waitForFunction(() => !document.querySelector('#online-room-card').classList.contains('hidden') && document.querySelector('#online-invite-code').value === 'INVITEROOM123456');
+      assert.equal(await page.$eval('#online-room-entry', el => el.classList.contains('hidden')), true, 'joining by invite hides the room-entry actions');
+      await page.click('#online-leave-room');
+      await page.waitForFunction(() => document.querySelector('#online-room-card').classList.contains('hidden'));
+      assert.equal(await page.$eval('#online-room-entry', el => !el.classList.contains('hidden')), true, 'leaving an invite room restores the room-entry actions');
+      assert.deepEqual(errors, [], 'focused room-entry flow has no uncaught JavaScript errors');
+      console.log('Online room-entry lifecycle passed (quick match, create, invite join, and leave).');
+      return;
+    }
     await page.click('#online-ready');
     await page.waitForFunction(() => document.querySelector('#online-ready').textContent === 'Mark not ready');
     await page.click('#online-start-room');
       await page.waitForFunction(() => document.querySelector('#online-room-status').textContent.includes('validated by the server'));
-    await page.waitForFunction(() => document.querySelector('#online-history-list').textContent.includes('Classic · active'));
+    await page.waitForFunction(() => document.querySelector('#online-history-list').textContent.includes('Classic · Active'));
       await page.waitForFunction(() => !document.querySelector('#online-match-panel').classList.contains('hidden') && document.querySelector('#online-match-version').textContent === 'Version 0');
+    const recoveryRpcStart = await page.evaluate(() => window.__mockBackend.rpcCalls.length);
+    await page.evaluate(() => {
+      const channel = window.__mockBackend.channels.find(item => item.name === 'crossfour-room-host-room' && !item.removed);
+      if (!channel) throw new Error('Active Classic room Realtime channel was not found.');
+      channel.statusCallback('CHANNEL_ERROR');
+      window.dispatchEvent(new Event('offline'));
+      channel.statusCallback('TIMED_OUT');
+    });
+    await page.waitForFunction(() => document.querySelector('#online-room-connection').dataset.state === 'reconnecting');
+    assert.equal(await page.$eval('#online-roll', el => el.disabled), true, 'Classic actions pause while the Realtime channel is reconnecting');
+    await page.waitForFunction(start => window.__mockBackend.rpcCalls.slice(start).some(call => call.name === 'note_disconnect'), {}, recoveryRpcStart);
+    await page.evaluate(() => {
+      const channel = window.__mockBackend.channels.find(item => item.name === 'crossfour-room-host-room' && !item.removed);
+      channel.statusCallback('SUBSCRIBED');
+    });
+    await page.waitForFunction(() => document.querySelector('#online-room-connection').dataset.state === 'connected' && /Room reconnected\. Latest server state restored\./.test(document.querySelector('#online-status').textContent));
+    assert.deepEqual(await page.evaluate(start => window.__mockBackend.rpcCalls.slice(start).map(call => call.name).filter(name => name === 'note_disconnect' || name === 'rejoin_match'), recoveryRpcStart), ['note_disconnect', 'rejoin_match'], 'a transient Realtime outage records one Classic disconnect and performs one same-seat rejoin in order');
+    if (recoveryOnly) {
+      console.log('Online Realtime recovery browser regression passed.');
+      return;
+    }
       await page.waitForFunction(() => !document.querySelector('#game').classList.contains('hidden') && document.querySelector('#board') && document.querySelector('#online-match-pieces').classList.contains('hidden'));
+      const matchBeforeGrace = await page.evaluate(() => {
+        const backend = window.__mockBackend;
+        const match = backend.tables.match_states.find(row => row.room_id === 'host-room');
+        const history = backend.tables.match_history.find(row => row.room_id === 'host-room');
+        return { version: match.version, state: JSON.parse(JSON.stringify(match.state)), historyStatus: history.status };
+      });
+      await page.evaluate(() => {
+        const backend = window.__mockBackend;
+        const match = backend.tables.match_states.find(row => row.room_id === 'host-room');
+        const graceUntil = Date.now() + 400;
+        match.state = Object.assign({}, match.state, {
+          players: [0, 1, 2],
+          pieces: [match.state.pieces[0], match.state.pieces[1], [-1, -1, -1, -1], null],
+          grace: { seat: 1, until: graceUntil },
+          abandoned: []
+        });
+        // Server sets room_members.disconnected_at per seat (20s window);
+        // the multi-seat scheduler reads that, not only state.grace.
+        backend.tables.room_members.forEach(member => {
+          if (member.room_id === 'host-room' && Number(member.seat) === 1) {
+            member.disconnected_at = new Date(graceUntil - 20000).toISOString();
+          }
+        });
+        backend.emit('match_states', { event: 'UPDATE', new: match });
+      });
+      await page.waitForFunction(() => {
+        const backend = window.__mockBackend;
+        const match = backend.tables.match_states.find(row => row.room_id === 'host-room');
+        return backend.rpcCalls.some(call => call.name === 'expire_grace') && match.state.phase === 'roll' && match.state.abandoned.includes(1);
+      });
+      const graceExpiryResult = await page.evaluate(() => {
+        const backend = window.__mockBackend;
+        const match = backend.tables.match_states.find(row => row.room_id === 'host-room');
+        return { calls: backend.rpcCalls.filter(call => call.name === 'expire_grace'), version: match.version, state: match.state, roomStatus: backend.tables.rooms.find(row => row.id === 'host-room').status };
+      });
+      assert.equal(graceExpiryResult.calls.length, 1, 'an expired reconnect window invokes the authoritative expiry RPC once');
+      assert.equal(graceExpiryResult.calls[0].args.p_room_id, 'host-room', 'grace expiry is scoped to the active room');
+      assert.equal(graceExpiryResult.state.abandoned.includes(1), true, 'the disconnected seat is marked abandoned after its grace period');
+      assert.equal(graceExpiryResult.state.phase, 'roll', 'the game continues while two of three seats remain active');
+      assert.equal(graceExpiryResult.roomStatus, 'active', 'one abandonment does not prematurely complete a room with two active players');
+      if (process.env.ONLINE_GRACE_ONLY === '1') {
+        assert.deepEqual(errors, [], 'the grace-expiry browser flow has no uncaught page errors');
+        console.log('Online reconnect-grace browser regression passed (room-scoped RPC, abandoned seat, remaining active players continue).');
+        return;
+      }
+      await page.evaluate(saved => {
+        const backend = window.__mockBackend;
+        const match = backend.tables.match_states.find(row => row.room_id === 'host-room');
+        const room = backend.tables.rooms.find(row => row.id === 'host-room');
+        const history = backend.tables.match_history.find(row => row.room_id === 'host-room');
+        // Keep the authoritative version monotonic: expire_grace already
+        // advanced it, and refreshRoom rightly ignores a rewound version.
+        match.state = saved.state;
+        room.status = 'active'; history.status = saved.historyStatus;
+        backend.emit('match_states', { event: 'UPDATE', new: match });
+        backend.emit('rooms', { event: 'UPDATE', new: room });
+        backend.emit('match_history', { event: 'UPDATE', new: history });
+      }, matchBeforeGrace);
+      await page.waitForFunction(() => document.querySelector('#online-match-version').textContent === 'Version 1' && document.querySelector('#online-room-status').textContent.includes('match is active') && window.__cf.game && window.__cf.game.st.players.length === 2 && !(window.__cf.game.st.abandoned || []).length);
       await page.evaluate(() => { window.__mockBackend.failRpc = 'roll_match'; });
       await page.evaluate(() => document.querySelector('#game .pod[data-seat="0"] .pdice').click());
       await page.waitForFunction(() => document.querySelector('#online-status').textContent.includes('Retry uses the same action ID.'));
       const firstRollId = await page.evaluate(() => window.__mockBackend.rpcCalls.findLast(call => call.name === 'roll_match').args.p_action_id);
       await page.evaluate(() => { window.__mockBackend.failRpc = null; });
       await page.click('#online-match-retry');
-      await page.waitForFunction(() => document.querySelector('#online-match-version').textContent === 'Version 1' && document.querySelector('#online-match-dice').textContent.includes('rolled 6'));
+      await page.waitForFunction(() => document.querySelector('#online-match-version').textContent === 'Version 2' && document.querySelector('#online-match-dice').textContent.includes('rolled 6'));
       await page.evaluate(() => document.querySelector('#game .pod[data-seat="0"] .pdice').click());
-      await page.waitForFunction(() => document.querySelector('#online-match-version').textContent === 'Version 2' && document.querySelector('#online-match-turn').textContent.includes('choose a legal token move'));
-      await page.waitForFunction(() => { const g = window.__cf.game; return g && g.online && g.st.phase === 'move' && g.st.moves.some(m => m.piece === 0); });
-      await page.evaluate(() => document.querySelector('#pieces .pc[data-seat="0"][data-piece="0"]').click());
-      await page.waitForFunction(() => document.querySelector('#online-match-version').textContent === 'Version 3' && window.__cf.game && window.__cf.game.st.pieces[0][0] === 0);
+      await page.waitForFunction(() => document.querySelector('#online-match-version').textContent === 'Version 3' && document.querySelector('#online-match-turn').textContent.includes('choose a legal token move'));
+      await page.waitForFunction(() => {
+        const g = window.__cf && window.__cf.game;
+        const pawn = document.querySelector('#pieces .pc[data-seat="0"][data-piece="0"]');
+        return g && g.online && g.st.phase === 'move' && g.st.moves.some(m => m.piece === 0) && !window.__cf.busy && pawn && !pawn.disabled;
+      });
+      await page.click('#pieces .pc[data-seat="0"][data-piece="0"]');
+      await page.waitForFunction(() => document.querySelector('#online-match-version').textContent === 'Version 4' && window.__cf.game && window.__cf.game.st.pieces[0][0] === 0, { timeout: 10000 }).catch(async error => {
+        const state = await page.evaluate(() => ({
+          status: document.querySelector('#online-status') && document.querySelector('#online-status').textContent,
+          version: document.querySelector('#online-match-version') && document.querySelector('#online-match-version').textContent,
+          game: window.__cf && window.__cf.game ? { online: window.__cf.game.online, phase: window.__cf.game.st.phase, turn: window.__cf.game.st.turn, pieces: window.__cf.game.st.pieces } : null,
+          calls: window.__mockBackend.rpcCalls.slice(-8).map(call => call.name),
+          match: window.__mockBackend.tables.match_states.find(row => row.room_id === window.__mockBackend.activeRoomId)
+        }));
+        console.error('Online move failure diagnostics:', JSON.stringify(state), 'page errors:', errors);
+        throw error;
+      });
       const matchCalls = await page.evaluate(() => window.__mockBackend.rpcCalls.filter(call => ['roll_match', 'move_match'].includes(call.name)));
       assert.equal(matchCalls[0].args.p_action_id, firstRollId, 'retry sends the same idempotency key after a dropped action');
       assert.equal(Object.hasOwn(matchCalls[0].args, 'p_die'), false, 'client cannot pass a dice face into the server roll RPC');
@@ -517,8 +795,15 @@ function startLocalServer() {
       await page.evaluate(() => window.__mockBackend.emit('match_history', { event: 'INSERT', new: { id: 'history-one', user_id: 'user-one' } }));
 
     await page.evaluate(() => document.querySelector('#btn-home').click());
+    const leaveCallsBeforeActiveLeave = await page.evaluate(() => window.__mockBackend.rpcCalls.filter(call => call.name === 'leave_room').length);
     await page.click('#online-leave-room');
+    await page.waitForSelector('#confirm:not(.hidden)');
+    assert.equal(await page.$eval('#confirm-title', el => el.textContent), 'Leave active match?', 'leaving an active match asks for confirmation first');
+    assert.equal(await page.$eval('#confirm-yes', el => el.textContent), 'Leave match', 'the active-match confirmation labels the destructive action');
+    assert.equal(await page.evaluate(() => window.__mockBackend.rpcCalls.filter(call => call.name === 'leave_room').length), leaveCallsBeforeActiveLeave, 'no leave request is sent before the player confirms');
+    await page.click('#confirm-yes');
     await page.waitForFunction(() => document.querySelector('#online-room-card').classList.contains('hidden'));
+    assert.equal(await page.$eval('#online-room-entry', el => !el.classList.contains('hidden')), true, 'leaving an active Classic match restores matchmaking');
     await page.$eval('#online-capacity', el => { el.value = '3'; el.dispatchEvent(new Event('change', { bubbles: true })); });
     await page.select('#online-mode', 'ludo_chess');
     assert.equal(await page.$eval('#online-capacity', el => el.value + ':' + el.disabled), '2:true', 'Chess mode forces and locks a two-player table');
@@ -528,7 +813,8 @@ function startLocalServer() {
     await page.select('#online-mode', 'ludo_chess');
     await page.click('#online-create-room');
     await page.waitForFunction(() => !document.querySelector('#online-room-card').classList.contains('hidden') && document.querySelector('#online-invite-code').value === 'INVITEROOM123456');
-    await page.waitForFunction(() => document.querySelector('#online-room-mode').textContent === 'Ludo Chess · 2 seats');
+    assert.equal(await page.$eval('#online-room-entry', el => el.classList.contains('hidden')), true, 'Ludo Chess rooms use the same one-current-room navigation state');
+    await page.waitForFunction(() => document.querySelector('#online-room-mode').textContent.startsWith('Ludo Chess · 2 seats'));
     await page.click('#online-ready');
     await page.waitForFunction(() => document.querySelector('#online-ready').textContent === 'Mark not ready');
     await page.click('#online-start-room');
@@ -719,11 +1005,11 @@ function startLocalServer() {
       redKing: document.querySelector('#online-chess-board [data-square="60"] .online-chess-piece').classList.contains('red-piece'),
       blueRole: document.querySelector('#online-chess-blue-role').textContent
     }));
-    assert.match(blueOrientation.label, /Red side at bottom/);
-    assert.deepEqual(blueOrientation.top, [0, 1, 2, 3, 4, 5, 6, 7], 'Blue sees the same standard rank-8-at-top board orientation');
-    assert.deepEqual(blueOrientation.bottom, [56, 57, 58, 59, 60, 61, 62, 63], 'Blue sees the Red home rank at the bottom of the board');
+    assert.match(blueOrientation.label, /Blue side at bottom/);
+    assert.deepEqual(blueOrientation.top, [63, 62, 61, 60, 59, 58, 57, 56], 'Blue sees the board rotated so the Red home rank is at the top');
+    assert.deepEqual(blueOrientation.bottom, [7, 6, 5, 4, 3, 2, 1, 0], 'Blue sees their own home rank at the bottom of the board');
     assert.equal(blueOrientation.blue, true, 'the Blue pawn remains correctly colored on h2');
-    assert.equal(blueOrientation.redKing, true, 'the Red king remains correctly colored at the bottom');
+    assert.equal(blueOrientation.redKing, true, 'the Red king remains correctly colored at the top');
     assert.match(blueOrientation.blueRole, /Blue pieces · you/);
     await page.click('#online-chess-board [data-square="55"]');
     await page.waitForSelector('#online-chess-board [data-square="63"].is-legal');
@@ -853,13 +1139,18 @@ function startLocalServer() {
 
     await page.click('#online-leave-room');
     await page.waitForFunction(() => document.querySelector('#online-room-card').classList.contains('hidden'));
+    assert.equal(await page.$eval('#online-room-entry', el => !el.classList.contains('hidden')), true, 'leaving a completed Chess room restores the room-entry controls');
     await page.select('#online-mode', 'classic');
     await page.$eval('#online-join-code', el => { el.value = ' invite-room-code '; });
     await page.click('#online-join-room');
     await page.waitForFunction(() => !document.querySelector('#online-room-card').classList.contains('hidden') && document.querySelector('#online-invite-code').value === 'INVITEROOM123456');
+    assert.equal(await page.$eval('#online-room-entry', el => el.classList.contains('hidden')), true, 'joining with an invite also hides room-entry controls');
     assert.equal(await page.evaluate(() => window.__mockBackend.rpcCalls.findLast(call => call.name === 'join_room').args.p_invite_code), 'INVITE-ROOM-CODE', 'join-by-code normalizes invite codes before calling the RPC');
 
-    await page.evaluate(() => { window.__mockBackend.failRpc = 'quick_match'; });
+    await page.click('#online-leave-room');
+    await page.waitForFunction(() => document.querySelector('#online-room-card').classList.contains('hidden'));
+    assert.equal(await page.$eval('#online-room-entry', el => !el.classList.contains('hidden')), true, 'leaving an invite room restores the room-entry controls');
+    await page.evaluate(() => { window.__mockBackend.failRpc = 'quick_match_wager'; });
     await page.click('#online-quick-match');
     await page.waitForFunction(() => document.querySelector('#online-status').textContent.includes('Matchmaking failed: The matching service is unavailable.'));
     await page.evaluate(() => { window.__mockBackend.failRpc = null; });
@@ -874,8 +1165,30 @@ function startLocalServer() {
     await page.waitForFunction(() => document.querySelector('#online-status').textContent.includes('Account creation failed: Unable to create account'));
     await page.evaluate(() => { window.__mockBackend.failAuth = null; });
     await page.$eval('#online-password', el => { el.value = 'synthetic-signup-password'; });
+    // A restored room may legitimately announce over the signup message, so
+    // record announcements instead of racing to poll the transient status.
+    await page.evaluate(() => {
+      window.__signupAnnouncements = [];
+      const status = document.querySelector('#online-status');
+      new MutationObserver(() => window.__signupAnnouncements.push(status.textContent))
+        .observe(status, { childList: true, characterData: true, subtree: true });
+    });
     await page.click('#online-signup');
-    await page.waitForFunction(() => !document.querySelector('#online-account-panel').classList.contains('hidden') && document.querySelector('#online-status').textContent.includes('Account created and signed in.'));
+    await page.waitForFunction(() => !document.querySelector('#online-account-panel').classList.contains('hidden') && document.querySelector('#online-auth-panel').classList.contains('hidden')).catch(async error => {
+      const state = await page.evaluate(() => ({
+        status: document.querySelector('#online-status').textContent,
+        accountHidden: document.querySelector('#online-account-panel').classList.contains('hidden'),
+        authHidden: document.querySelector('#online-auth-panel').classList.contains('hidden'),
+        confirmHidden: document.querySelector('#confirm').classList.contains('hidden'),
+        email: document.querySelector('#online-email').value,
+        signupDisabled: document.querySelector('#online-signup').disabled,
+        sessionEmail: window.__mockBackend.session && window.__mockBackend.session.user.email,
+        authCalls: window.__mockBackend.authCalls.map(call => call.method)
+      }));
+      console.error('Signup failure diagnostics:', JSON.stringify(state), 'page errors:', errors);
+      throw error;
+    });
+    assert.ok((await page.evaluate(() => window.__signupAnnouncements)).includes('Account created and signed in.'), 'successful signup announces account creation even if room restoration announces afterwards');
     assert.equal(await page.$eval('#online-password', el => el.value), '', 'password field is cleared after account creation');
     const signupCall = await page.evaluate(() => window.__mockBackend.authCalls.find(call => call.method === 'signUp'));
     assert.equal(signupCall.redirectTo, undefined, 'signup does not request a confirmation-email redirect');
@@ -951,7 +1264,7 @@ function startLocalServer() {
     }
 
     await seedAndReload('classic', true);
-    await page.waitForFunction(() => document.querySelector('#online-room-mode').textContent === 'Classic · 2 seats' && document.querySelector('#online-match-version').textContent === 'Version 7');
+    await page.waitForFunction(() => document.querySelector('#online-room-mode').textContent.startsWith('Classic · 2 seats') && document.querySelector('#online-match-version').textContent === 'Version 7');
     assert.equal(await page.$eval('#online-room-connection', el => el.dataset.state), 'connected', 'refresh resumes the stored Classic room from authoritative version 7');
     assert.equal(await page.evaluate(() => sessionStorage.getItem('crossfour.online.room')), 'resume-classic', 'refresh keeps the authenticated active room selected');
     const screenshotPath = path.resolve(__dirname, '../../artifacts/online-reconnect-mobile.png');
@@ -1011,7 +1324,7 @@ function startLocalServer() {
     assert.match(await page.$eval('#online-room-connection', el => el.textContent), /Room ended/, 'terminal room state is clearly displayed');
 
     await seedAndReload('ludo_chess', false);
-    await page.waitForFunction(() => document.querySelector('#online-room-mode').textContent === 'Ludo Chess · 2 seats' && document.querySelector('#online-match-version').textContent === 'Version 4');
+    await page.waitForFunction(() => document.querySelector('#online-room-mode').textContent.startsWith('Ludo Chess · 2 seats') && document.querySelector('#online-match-version').textContent === 'Version 4');
     assert.equal(await page.evaluate(() => sessionStorage.getItem('crossfour.online.room')), 'resume-ludo_chess', 'room recovery discovers an active Chess room when no room ID was persisted');
     assert.equal(await page.$eval('#online-room-connection', el => el.dataset.state), 'connected', 'discovered Chess room synchronizes its authoritative state');
     await page.evaluate(() => {
@@ -1088,7 +1401,7 @@ function startLocalServer() {
       state.session = { user: { id: 'user-one', email: 'alice@example.test' } };
       state.authListeners.forEach(callback => callback('SIGNED_IN', state.session));
     });
-    await page.waitForFunction(() => !document.querySelector('#online-room-card').classList.contains('hidden') && document.querySelector('#online-room-mode').textContent === 'Ludo Chess · 2 seats');
+    await page.waitForFunction(() => !document.querySelector('#online-room-card').classList.contains('hidden') && document.querySelector('#online-room-mode').textContent.startsWith('Ludo Chess · 2 seats'));
     await page.evaluate(() => {
       const state = window.__mockBackend;
       state.tables.rooms[0].status = 'completed';
@@ -1124,7 +1437,7 @@ function startLocalServer() {
       state.tables.ludo_chess_matches = state.tables.ludo_chess_matches.filter(row => row.room_id !== 'chess-room');
     });
     await page.click('#online-create-room');
-    await page.waitForFunction(() => document.querySelector('#online-room-mode').textContent === 'Ludo Chess · 2 seats' && document.querySelector('#online-room-status').textContent.includes('Waiting'));
+    await page.waitForFunction(() => document.querySelector('#online-room-mode').textContent.startsWith('Ludo Chess · 2 seats') && document.querySelector('#online-room-status').textContent.includes('Waiting'));
     await page.click('#online-ready');
     await page.waitForFunction(() => document.querySelector('#online-ready').textContent === 'Mark not ready');
     await page.click('#online-start-room');
@@ -1165,8 +1478,9 @@ function startLocalServer() {
       await page.waitForFunction(index => document.querySelector('#online-chess-board [data-square="' + index + '"]').getAttribute('aria-selected') === 'true', {}, squareIndex);
     }
     await page.screenshot({ path: path.join(discoveryPreviewDir, 'mobile-ludo-chess.png') });
+    await testWaitingRoomRestoration(page);
     assert.deepEqual(errors, [], 'page has no uncaught JavaScript errors');
-    console.log('Online Ludo deterministic browser test passed (mocked Auth, Classic/Chess refresh recovery and rejoin, active-room discovery, stale snapshots, auth changes, clean leave, mobile preview, and offline fallback).');
+    console.log('Online Ludo deterministic browser test passed (mocked Auth, active-match and waiting-room discovery, Classic/Chess refresh recovery and rejoin, stale snapshots, auth changes, clean leave, mobile preview, and offline fallback).');
   } finally {
     await browser.close();
     if (localServer) await new Promise(resolve => localServer.server.close(resolve));
