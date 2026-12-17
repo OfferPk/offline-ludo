@@ -1686,13 +1686,22 @@
     renderOnlineClassicControls(state, turnName, isMyTurn, isSynchronized, !!(pendingMatchAction && pendingMatchAction.room_id === currentRoomId), legalOnlineMoves);
     var names = {};
     (room.roster || []).forEach(function (member) { names[Number(member.seat)] = member.displayName || member.handle || ('Seat ' + (Number(member.seat) + 1)); });
+    // Per-seat grace: the reconnect banner names the player whose window
+    // expires first, matching the multi-seat expiry scheduler, instead of
+    // the newest disconnect recorded in state.grace. state.grace remains the
+    // fallback when the roster window has already passed (expiry in flight)
+    // or has not been reflected in the roster yet.
+    var earliestGrace = earliestDisconnectedRoomMember(room);
+    var liveGrace = earliestGrace && earliestGrace.until > Date.now()
+      ? { seat: earliestGrace.seat, until: earliestGrace.until }
+      : (state.grace || null);
     if (window.__cf) {
       var classicView = {
         state: state,
         mySeat: myMember ? Number(myMember.seat) : Number(state.turn),
         names: names,
         deadline: Number(state.turn_deadline) || 0,
-        grace: state.grace || null,
+        grace: liveGrace,
         pending: !!(pendingMatchAction && pendingMatchAction.room_id === currentRoomId),
         onRoll: function () { submitMatchAction('roll_match', {}); },
         onMove: function (piece, queueIndex) { submitMatchAction('move_match', { p_piece: piece, p_queue_index: queueIndex }); },

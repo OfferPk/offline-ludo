@@ -221,6 +221,11 @@ function startLocalServer() {
       return panel && !panel.classList.contains('hidden') && /^Version \d+$/.test(document.querySelector('#online-match-version').textContent);
     }, { timeout: 15000 });
 
+    // The reconnect banner identifies the earliest-expiring player (Bob,
+    // seat 2), not the newer state.grace entry (Carol, seat 3).
+    const graceBanner = await page.evaluate(() => document.querySelector('#online-grace-text').textContent);
+    assert.match(graceBanner, /Reconnect window: Bob \(seat 2\) can rejoin for \d+s\. No computer takes the seat\./, 'the banner names the earliest disconnected player');
+
     await page.waitForFunction(() => window.__multiGraceBackend.rpcCalls.some(call => call.name === 'expire_grace'), { timeout: 15000 });
     const firstExpiry = await page.evaluate(() => {
       const backend = window.__multiGraceBackend;

@@ -3684,12 +3684,27 @@
     }
     var g = onlineHooks.grace;
     if (grace) {
-      if (g && Number(g.until) > Date.now() && G.st.phase !== 'over') {
+      // Name the player whose reconnect window is expiring first (online.js
+      // passes the earliest per-seat window), keeping the seat number for
+      // quick board matching. A roster fallback name like "Seat 4" is not a
+      // profile name, so it collapses to the plain seat label instead of
+      // reading "Seat 4 (seat 4)".
+      var graceSeat = g ? Number(g.seat) : -1;
+      var gracePlayers = G.st && Array.isArray(G.st.players) ? G.st.players : [];
+      var validGraceSeat = Number.isInteger(graceSeat) && graceSeat >= 0 && graceSeat < 4 &&
+        (!gracePlayers.length || gracePlayers.indexOf(graceSeat) !== -1);
+      var graceName = validGraceSeat && onlineHooks.names && onlineHooks.names[graceSeat];
+      graceName = typeof graceName === 'string' ? graceName.trim() : '';
+      if (/^seat \d+$/i.test(graceName)) graceName = '';
+      var graceTarget = graceName
+        ? graceName + ' (seat ' + (graceSeat + 1) + ')'
+        : 'seat ' + (graceSeat + 1);
+      if (g && validGraceSeat && Number(g.until) > Date.now() && G.st.phase !== 'over') {
         var gLeft = Math.max(0, Number(g.until) - Date.now()), gTotal = 20000;
         grace.classList.remove('hidden');
         if (graceMeter) graceMeter.classList.remove('hidden');
-        if (graceText) graceText.textContent = 'Reconnect window: seat ' + (Number(g.seat) + 1) + ' can rejoin for ' + Math.ceil(gLeft / 1000) + 's. No computer takes the seat.';
-        else grace.textContent = 'Reconnect window: seat ' + (Number(g.seat) + 1) + ' can rejoin for ' + Math.ceil(gLeft / 1000) + 's. No computer takes the seat.';
+        if (graceText) graceText.textContent = 'Reconnect window: ' + graceTarget + ' can rejoin for ' + Math.ceil(gLeft / 1000) + 's. No computer takes the seat.';
+        else grace.textContent = 'Reconnect window: ' + graceTarget + ' can rejoin for ' + Math.ceil(gLeft / 1000) + 's. No computer takes the seat.';
         if (graceFill) graceFill.style.width = Math.max(0, Math.min(100, (gLeft / gTotal) * 100)) + '%';
       } else if (G.st.phase === 'over' && onlineHooks.state && onlineHooks.state.result === 'abandoned') {
         grace.classList.remove('hidden');
