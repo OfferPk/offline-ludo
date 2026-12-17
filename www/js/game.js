@@ -402,6 +402,7 @@
     r.setProperty('--d-face-img', isGrad ? d.face : 'none');
     document.body.classList.toggle('light', !uiDark);
     document.body.setAttribute('data-skin', b.id);
+    document.body.dataset.diceSkin = d.id;
     var m = document.querySelector('meta[name="theme-color"]'); if (m) m.setAttribute('content', b.bg);
   }
 
@@ -789,7 +790,7 @@
       el.innerHTML = '<div class="avatar"><svg class="tring" viewBox="0 0 44 44"><circle cx="22" cy="22" r="20"/></svg><span class="av">' + ART.avatar(pl.type) + '</span>' +
         (pl.type === 'ai' ? '<span class="lvtag">' + LEVEL_NAMES[pl.level].charAt(0) + '</span>' : '') + '<span class="lkb"></span></div>' +
         '<div class="pmeta"><b class="pname"></b><small class="plvl"></small><div class="chips"></div></div>' +
-        '<button class="pdice" aria-label="Roll the die for ' + NAMES[s] + ' (tap or swipe)">' + cubeHTML() + '<i class="roll-countdown" aria-hidden="true"></i><em class="boost-tag hidden"></em></button>' +
+        '<button class="pdice" aria-label="Roll the ' + dice().name + ' for ' + NAMES[s] + ' (tap or swipe)">' + cubeHTML() + '<i class="roll-countdown" aria-hidden="true"></i><em class="boost-tag hidden"></em></button>' +
         '<div class="bubble hidden"></div>';
       var die = el.querySelector('.pdice');
       window.DiceGesture.bind(die, function (e) {
@@ -1616,7 +1617,7 @@
     if (die) {
       die.classList.add('show-flat');
       die.dataset.face = String(n);
-      die.setAttribute('aria-label', 'Die showing ' + n + '. Tap or swipe to roll.');
+      die.setAttribute('aria-label', 'Die showing ' + n + ' with ' + dice().name + '. Tap or swipe to roll.');
     }
     if (pod) pod.dataset.face = String(n);
   }
@@ -3165,7 +3166,7 @@
         var cv = document.createElement('canvas'); cv.setAttribute('role', 'img'); cv.setAttribute('aria-label', it.name + ' board preview');
         el.appendChild(cv); drawBoard(cv, 150, it, L.DEFAULT_RULES);
       } else {
-        var dp = document.createElement('div'); dp.className = 'dprev'; dp.setAttribute('role', 'img'); dp.setAttribute('aria-label', it.name + ' dice preview');
+        var dp = document.createElement('div'); dp.className = 'dprev'; dp.dataset.skin = it.id; dp.setAttribute('role', 'img'); dp.setAttribute('aria-label', it.name + ' dice preview');
         var faceSolid = (typeof it.face === 'string' && it.face.indexOf('gradient') >= 0)
           ? ((it.face.match(/#[0-9a-fA-F]{3,8}/g) || [])[1] || it.edge || '#fbfaf6') : it.face;
         dp.style.background = it.face;
