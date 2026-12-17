@@ -69,7 +69,7 @@ function startLocalServer() {
             { room_id: roomId, user_id: userId, seat: 0, role: 'host', ready: true },
             { room_id: roomId, user_id: 'invite-state-opponent', seat: 1, role: 'member', ready: true }
           ],
-          room_invites: [{ room_id: roomId, invite_code: 'WAITINGROOM123456' }],
+          room_invites: [{ room_id: roomId, invite_code: 'W7K2P9' }],
           match_history: [],
           match_states: [{ room_id: roomId, version: 0, state: {
             protocol: 1, mode: 'classic', roll_style: 'star', players: [0, 1], pieces: [[-1, -1, -1, -1], [-1, -1, -1, -1], null, null],
@@ -108,6 +108,7 @@ function startLocalServer() {
           eq(field, value) { filters.push({ kind: 'eq', field, value }); return builder; },
           in(field, values) { filters.push({ kind: 'in', field, values }); return builder; },
           order() { return builder; },
+          range(from, to) { maxRows = to - from + 1; return builder; },
           limit(value) { maxRows = value; return builder; },
           maybeSingle() { return execute(true); },
           then(resolve, reject) { return execute(false).then(resolve, reject); }
@@ -158,11 +159,12 @@ function startLocalServer() {
     });
 
     assert.equal(await page.$eval('#online-copy-invite', button => button.disabled), false, 'waiting rooms keep invite sharing enabled');
+    assert.equal(await page.$eval('#online-share-invite', button => button.disabled), false, 'waiting rooms keep native invite sharing enabled');
     assert.equal(await page.$eval('#online-invite-closed', notice => notice.classList.contains('hidden')), true, 'waiting rooms do not show the closed-invite notice');
     await page.click('#online-copy-invite');
     await page.waitForFunction(() => window.__mockBackend.copiedUrl.length > 0);
     const copiedWaitingLink = await page.evaluate(() => window.__mockBackend.copiedUrl);
-    assert.match(copiedWaitingLink, /\?room=WAITINGROOM123456$/, 'a waiting-room link still copies successfully');
+    assert.match(copiedWaitingLink, /\?room=W7K2P9$/, 'a waiting-room link still copies successfully');
 
     async function setRoomStatus(status, expectedCopy) {
       await page.evaluate(nextStatus => {
@@ -178,6 +180,7 @@ function startLocalServer() {
           document.querySelector('#online-copy-invite').disabled && roomStatus.length > 0;
       }, {}, status, expectedCopy);
       assert.equal(await page.$eval('#online-copy-invite', button => button.getAttribute('aria-describedby')), 'online-invite-closed', status + ' invite control references its accessible explanation');
+      assert.equal(await page.$eval('#online-share-invite', button => button.disabled && button.getAttribute('aria-describedby') === 'online-invite-closed'), true, status + ' native share control is disabled with its accessible explanation');
     }
 
     await setRoomStatus('active', 'This table has started. New players cannot join, so invite links are disabled.');
@@ -194,7 +197,7 @@ function startLocalServer() {
 
     await page.evaluate(() => document.querySelector('#online-copy-invite').click());
     assert.equal(await page.evaluate(() => window.__mockBackend.copiedUrl), copiedWaitingLink, 'the disabled active-room control cannot copy a stale invite');
-    assert.deepEqual(await page.evaluate(() => window.__mockBackend.rpcCalls), [], 'the mocked UI test makes no room-join or live server calls');
+    assert.deepEqual(await page.evaluate(() => window.__mockBackend.rpcCalls.filter(call => call.name === 'join_room')), [], 'the mocked UI test makes no room-join calls');
 
     await setRoomStatus('completed', 'This table is closed. New players cannot join, so invite links are disabled.');
     await setRoomStatus('cancelled', 'This table is closed. New players cannot join, so invite links are disabled.');

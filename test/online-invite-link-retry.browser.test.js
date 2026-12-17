@@ -64,6 +64,7 @@ async function installMock(page) {
         eq(field, value) { filters.push({ kind: 'eq', field, value }); return builder; },
         in(field, values) { filters.push({ kind: 'in', field, values }); return builder; },
         order() { return builder; },
+        range(from, to) { maximum = to - from + 1; return builder; },
         limit(value) { maximum = value; return builder; },
         maybeSingle() { return execute(true); },
         then(resolve, reject) { return execute(false).then(resolve, reject); }
@@ -103,6 +104,8 @@ async function installMock(page) {
           channel: makeChannel,
           removeChannel(channel) { if (channel) channel.removed = true; return Promise.resolve('ok'); },
           rpc(name, args) {
+            if (name === 'online_stakes_enabled') return Promise.resolve({ data: false, error: null });
+            if (name === 'expire_stale_waiting_rooms') return Promise.resolve({ data: 0, error: null });
             if (name !== 'join_room') return Promise.resolve({ data: null, error: { message: 'Unexpected mocked RPC: ' + name } });
             mock.joinCalls.push({ name, args: clone(args) });
             if (mock.joinCalls.length === 1) return Promise.resolve({ data: null, error: { message: 'Temporary room service failure.' } });
