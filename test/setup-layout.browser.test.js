@@ -1,4 +1,5 @@
 // Responsive match-setup cards, accessibility, and fit across phone/tablet/desktop widths.
+// The Daily Reward utility card is separate from the four playable Ludo modes.
 // Usage: CHROME=/usr/bin/chromium node test/setup-layout.browser.test.js <url>
 const puppeteer = require(process.env.PUPPETEER || 'puppeteer-core');
 const URL = (process.argv[2] || 'http://localhost:8781/').replace(/\/?$/, '/');
@@ -16,7 +17,7 @@ function ok(condition, message) {
   console.log('  ok -', message);
 }
 (async () => {
-  const browser = await puppeteer.launch({ executablePath: process.env.CHROME || '/usr/bin/chromium', headless: 'new', args: ['--no-sandbox'] });
+  const browser = await puppeteer.launch({ executablePath: process.env.CHROME || ['/usr/bin/chromium', '/usr/bin/google-chrome', '/usr/bin/chromium-browser'].find(p => require('fs').existsSync(p)), headless: 'new', args: ['--no-sandbox'] });
   try {
     const errors = [];
     let homeCheckDone = false;
@@ -31,7 +32,7 @@ function ok(condition, message) {
         await page.goto(URL, { waitUntil: 'networkidle0' });
         await page.waitForSelector('#home:not(.hidden)');
         if (!homeCheckDone) {
-          const cards = await page.$$eval('#home .mode-card', buttons => buttons.map(button => {
+          const cards = await page.$$eval('#home .mode-card:not(.mode-daily)', buttons => buttons.map(button => {
             const style = getComputedStyle(button), r = button.getBoundingClientRect();
             return { id: button.id, visible: r.width > 0 && style.display !== 'none', border: style.borderTopWidth !== '0px', glass: style.backdropFilter.includes('blur'), glow: style.boxShadow.includes('rgba') };
           }));
@@ -48,7 +49,7 @@ function ok(condition, message) {
           presetPressed: [...document.querySelectorAll('#presets button')].filter(button => button.getAttribute('aria-pressed') === 'true').length,
           cards: [...document.querySelectorAll('.seat')].map(card => ({
             name: card.querySelector('.sname').childNodes[0].textContent.trim(),
-            position: card.querySelector('.sname small').textContent,
+            position: card.querySelector('.sname small').textContent.split(' · ')[0],
             group: card.getAttribute('aria-label'),
             box: (() => { const r = card.getBoundingClientRect(); return { left:r.left, right:r.right, top:r.top, bottom:r.bottom, width:r.width, height:r.height }; })(),
             controls: [...card.querySelectorAll('.seat-options button')].map(button => {

@@ -26,7 +26,7 @@ const vEsc = pkg.version.replace(/\./g, '\\.');
 assert.match(gradle, new RegExp('versionName "' + vEsc + '"'));
 assert.match(html, new RegExp('Crossfour v' + vEsc));
 assert.doesNotMatch(html, /\?v=1\.6\.2/);
-assert.match(html, new RegExp('<script src="js/celebration\\.js\\?v=' + vEsc + '"></script>\\s*<script src="js/game\\.js\\?v=' + vEsc + '">'));
+assert.match(html, new RegExp('<script src="js/celebration\\.js\\?v=' + vEsc + '"></script>\\s*<script src="js/game\\.js\\?v=' + vEsc + '(?:&[^\"]*)?">'));
 console.log('  ok - version ' + pkg.version + ' / versionCode ' + vCode + ' (>= 1.6.3 / 20), celebration.js loads before game.js');
 
 // Geometry: 390x844 phone, seats as laid out by buildPods (slot 0 TL, 1 TR, 2 BR, 3 BL).
@@ -89,7 +89,7 @@ assert.match(game, /if \(entering\) \{ spotlightWinner\(winner\); celebrateWin\(
 assert.match(game, /function celebrateWin\(seat\)[\s\S]*?var pod = podEl\(seat\)[\s\S]*?C\.play\(\{ target: pod, anchor: pod\.querySelector\('\.avatar'\) \|\| pod/);
 assert.match(game, /st\.phase === 'over' && st\.ranking\.length\)[\s\S]*?celebrateWin\(st\.ranking\[0\]\)/);
 assert.match(game, /function leaveResult\(dest\) \{\s*if \(!G \|\| G\.st\.phase !== 'over'\) return;\s*stopCelebration\(\);/);
-assert.match(game, /function startMatch\(seats, mode, offerTutorial\) \{\s*cancelFlow\(\); stopCelebration\(\);/);
+assert.match(game, /function startMatch\(seats, mode, offerTutorial, entryFee, championshipStage\) \{\s*cancelFlow\(\); stopCelebration\(\);/);
 assert.match(online, /function celebrateChessWin\(state, room\)/);
 assert.match(online, /celebrateChessWin\(state, room\);/);
 console.log('  ok - wired into showResult (all modes), online classic over-state and online chess decisive results');
