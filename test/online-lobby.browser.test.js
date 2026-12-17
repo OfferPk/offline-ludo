@@ -1425,7 +1425,7 @@ async function testWaitingRoomRestoration(page) {
       state.tables.ludo_chess_matches = state.tables.ludo_chess_matches.filter(row => row.room_id !== 'chess-room');
     });
     await page.click('#online-create-room');
-    await page.waitForFunction(() => document.querySelector('#online-room-mode').textContent.startsWith('Ludo Chess · 2 seats') && document.querySelector('#online-room-status').textContent.includes('Waiting'));
+    await page.waitForFunction(() => document.querySelector('#online-room-mode').textContent.startsWith('Ludo Chess · 2 seats') && document.querySelector('#online-room-status').textContent.includes('2 players joined · 1/2 ready'));
     await page.click('#online-ready');
     await page.waitForFunction(() => document.querySelector('#online-ready').textContent === 'Mark not ready');
     await page.click('#online-start-room');
