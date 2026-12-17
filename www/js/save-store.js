@@ -33,6 +33,8 @@
     var clock = options.now || function () { return Date.now(); };
     var lastGood = null;
     var writeBlocked = null;
+    // Exact primary value observed at load or the last successful write; used to reject stale tabs.
+    var observedPrimaryRaw = null;
 
     function freshDefaults() {
       var value = typeof defaults === 'function' ? defaults() : defaults;
@@ -41,13 +43,20 @@
     function makeSnapshot(payload) {
       return { schemaVersion: version, savedAt: clock(), payload: clone(payload) };
     }
+    function exportSnapshot(payload) {
+      try {
+        if (!validate(payload)) return null;
+        var snapshot = makeSnapshot(payload);
+        return validSnapshot(snapshot, version, validate) ? clone(snapshot) : null;
+      } catch (e) { return null; }
+    }
     function parse(storage, key) {
       var raw;
       try { raw = storage.getItem(key); }
       catch (e) { return { error: e }; }
-      if (raw == null) return { missing: true };
-      try { return { value: JSON.parse(raw) }; }
-      catch (e) { return { corrupt: true }; }
+      if (raw == null) return { missing: true, raw: null };
+      try { return { value: JSON.parse(raw), raw: String(raw) }; }
+      catch (e) { return { corrupt: true, raw: String(raw) }; }
     }
     function legacyV2(value) {
       if (!isRecord(value)) return null;
@@ -108,6 +117,7 @@
         return result(empty, 'unavailable', null, true, writeBlocked);
       }
 
+      observedPrimaryRaw = entries[primaryKey].raw == null ? null : String(entries[primaryKey].raw);
       var primary = entries[primaryKey].value;
       var checkpoint = entries[checkpointKey].value;
       var primaryFuture = isRecord(primary) && typeof primary.schemaVersion === 'number' && primary.schemaVersion > version;
@@ -151,16 +161,23 @@
       var storage;
       try { storage = typeof storageProvider === 'function' ? storageProvider() : storageProvider; }
       catch (e) { storage = null; }
-      if (!storage || typeof storage.setItem !== 'function') return { ok: false, reason: 'storage-unavailable', stage: 'access' };
+      if (!storage || typeof storage.setItem !== 'function' || typeof storage.getItem !== 'function') return { ok: false, reason: 'storage-unavailable', stage: 'access' };
+      var currentRaw;
+      try { currentRaw = storage.getItem(primaryKey); }
+      catch (e) { return { ok: false, reason: 'storage-unavailable', stage: 'verify', error: e }; }
+      currentRaw = currentRaw == null ? null : String(currentRaw);
+      if (currentRaw !== observedPrimaryRaw) return { ok: false, reason: 'stale-write', stage: 'conflict' };
       try {
         if (!validate(payload)) return { ok: false, reason: 'invalid-snapshot', stage: 'validate' };
         var next = makeSnapshot(payload);
         if (!validSnapshot(next, version, validate)) return { ok: false, reason: 'invalid-snapshot', stage: 'validate' };
+        var serializedNext = JSON.stringify(next);
         var previous = lastGood || next;
         var stage = 'checkpoint';
         storage.setItem(checkpointKey, JSON.stringify(previous));
         stage = 'primary';
-        storage.setItem(primaryKey, JSON.stringify(next));
+        storage.setItem(primaryKey, serializedNext);
+        observedPrimaryRaw = serializedNext;
         lastGood = clone(next);
         return { ok: true };
       } catch (e) {
@@ -173,7 +190,20 @@
       var storage;
       try { storage = typeof storageProvider === 'function' ? storageProvider() : storageProvider; }
       catch (e) { storage = null; }
-      if (!storage || typeof storage.setItem !== 'function' || typeof storage.removeItem !== 'function') return { ok: false, reason: 'storage-unavailable', stage: 'access' };
+      if (!storage || typeof storage.setItem !== 'function' || typeof storage.removeItem !== 'function' || typeof storage.getItem !== 'function') return { ok: false, reason: 'storage-unavailable', stage: 'access' };
+      var currentRaw;
+      try { currentRaw = storage.getItem(primaryKey); }
+      catch (e) { return { ok: false, reason: 'storage-unavailable', stage: 'verify', error: e }; }
+      currentRaw = currentRaw == null ? null : String(currentRaw);
+      if (currentRaw !== observedPrimaryRaw) return { ok: false, reason: 'stale-write', stage: 'conflict' };
+      // Keep exact recovery bytes so a failed multi-key reset can roll back its cleanup.
+      var recoveryKeys = [checkpointKey, legacyV2Key, legacyV1Key], previousRecovery = {};
+      try {
+        recoveryKeys.forEach(function (key) {
+          var raw = storage.getItem(key);
+          previousRecovery[key] = raw == null ? null : String(raw);
+        });
+      } catch (e) { return { ok: false, reason: 'storage-unavailable', stage: 'backup', error: e }; }
       var stage = 'validate';
       try {
         if (!validate(payload)) return { ok: false, reason: 'invalid-snapshot', stage: 'validate' };
@@ -184,9 +214,17 @@
         storage.removeItem(legacyV1Key);
         stage = 'primary';
         storage.setItem(primaryKey, serialized);
+        observedPrimaryRaw = serialized;
         lastGood = clone(next);
       } catch (e) {
-        return { ok: false, reason: 'write-failed', stage: stage, error: e };
+        var recoveryRestored = true;
+        if (stage === 'cleanup' || stage === 'primary') recoveryKeys.forEach(function (key) {
+          var raw = previousRecovery[key];
+          try {
+            if (raw !== null) storage.setItem(key, raw);
+          } catch (restoreError) { recoveryRestored = false; }
+        });
+        return { ok: false, reason: 'write-failed', stage: stage, error: e, recoveryRestored: recoveryRestored };
       }
       try {
         storage.setItem(checkpointKey, serialized);
@@ -197,10 +235,28 @@
       }
     }
 
+    function inspectSnapshot(snapshot) {
+      try {
+        if (!validSnapshot(snapshot, version, validate)) return { ok: false, reason: 'invalid-snapshot' };
+        var data = normalize(clone(snapshot.payload));
+        if (!data || !validate(data)) return { ok: false, reason: 'invalid-snapshot' };
+        return { ok: true, data: clone(data), savedAt: snapshot.savedAt };
+      } catch (e) { return { ok: false, reason: 'invalid-snapshot' }; }
+    }
+
+    function importSnapshot(snapshot) {
+      var inspected = inspectSnapshot(snapshot);
+      if (!inspected.ok) return { ok: false, reason: inspected.reason, stage: 'validate' };
+      return save(inspected.data);
+    }
+
     return {
       load: load,
       save: save,
+      exportSnapshot: exportSnapshot,
       reset: reset,
+      inspectSnapshot: inspectSnapshot,
+      importSnapshot: importSnapshot,
       get lastKnownGood() { return lastGood ? clone(lastGood) : null; },
       keys: { primary: primaryKey, checkpoint: checkpointKey, legacyV2: legacyV2Key, legacyV1: legacyV1Key },
       version: version
