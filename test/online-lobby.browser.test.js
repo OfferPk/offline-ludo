@@ -373,6 +373,12 @@ async function testWaitingRoomRestoration(page) {
                   return Promise.resolve({ data: null, error: { message: 'Reconnect grace has not expired', code: '55000' } });
                 }
                 const abandoned = (match.state.abandoned || []).concat(Number(grace.seat));
+                // The authoritative RPC clears the expired member's
+                // disconnected_at; model that so the multi-seat scheduler
+                // does not retry an already-expired seat.
+                state.tables.room_members.forEach(member => {
+                  if (member.room_id === args.p_room_id && Number(member.seat) === Number(grace.seat)) member.disconnected_at = null;
+                });
                 const nextState = Object.assign({}, match.state, { grace: null, abandoned: Array.from(new Set(abandoned)) });
                 const activeSeats = (nextState.players || []).filter(seat => !nextState.abandoned.includes(Number(seat)) && !(nextState.ranking || []).includes(Number(seat)));
                 if (activeSeats.length < 2) {
@@ -677,11 +683,19 @@ async function testWaitingRoomRestoration(page) {
       await page.evaluate(() => {
         const backend = window.__mockBackend;
         const match = backend.tables.match_states.find(row => row.room_id === 'host-room');
+        const graceUntil = Date.now() + 400;
         match.state = Object.assign({}, match.state, {
           players: [0, 1, 2],
           pieces: [match.state.pieces[0], match.state.pieces[1], [-1, -1, -1, -1], null],
-          grace: { seat: 1, until: Date.now() + 400 },
+          grace: { seat: 1, until: graceUntil },
           abandoned: []
+        });
+        // Server sets room_members.disconnected_at per seat (20s window);
+        // the multi-seat scheduler reads that, not only state.grace.
+        backend.tables.room_members.forEach(member => {
+          if (member.room_id === 'host-room' && Number(member.seat) === 1) {
+            member.disconnected_at = new Date(graceUntil - 20000).toISOString();
+          }
         });
         backend.emit('match_states', { event: 'UPDATE', new: match });
       });
