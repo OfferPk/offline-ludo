@@ -976,11 +976,11 @@ async function testWaitingRoomRestoration(page) {
       redKing: document.querySelector('#online-chess-board [data-square="60"] .online-chess-piece').classList.contains('red-piece'),
       blueRole: document.querySelector('#online-chess-blue-role').textContent
     }));
-    assert.match(blueOrientation.label, /Red side at bottom/);
-    assert.deepEqual(blueOrientation.top, [0, 1, 2, 3, 4, 5, 6, 7], 'Blue sees the same standard rank-8-at-top board orientation');
-    assert.deepEqual(blueOrientation.bottom, [56, 57, 58, 59, 60, 61, 62, 63], 'Blue sees the Red home rank at the bottom of the board');
+    assert.match(blueOrientation.label, /Blue side at bottom/);
+    assert.deepEqual(blueOrientation.top, [63, 62, 61, 60, 59, 58, 57, 56], 'Blue sees the board rotated so the Red home rank is at the top');
+    assert.deepEqual(blueOrientation.bottom, [7, 6, 5, 4, 3, 2, 1, 0], 'Blue sees their own home rank at the bottom of the board');
     assert.equal(blueOrientation.blue, true, 'the Blue pawn remains correctly colored on h2');
-    assert.equal(blueOrientation.redKing, true, 'the Red king remains correctly colored at the bottom');
+    assert.equal(blueOrientation.redKing, true, 'the Red king remains correctly colored at the top');
     assert.match(blueOrientation.blueRole, /Blue pieces · you/);
     await page.click('#online-chess-board [data-square="55"]');
     await page.waitForSelector('#online-chess-board [data-square="63"].is-legal');
