@@ -35,6 +35,7 @@
   var roomConnectionState = 'idle';
   var roomRefreshSequence = 0;
   var createRoomInFlight = false;
+  var joinRoomInFlight = false;
   var roomRestoreSequence = 0;
   var roomRestorePromise = null;
   var multiGraceExpiryTimer = null;
@@ -1672,11 +1673,21 @@
     return joinInvite(code, true).finally(function () { handlingPendingInvite = false; });
   }
   function joinInvite(code, isPendingAttempt) {
-    if (!client || !currentUser || !code || (handlingPendingInvite && !isPendingAttempt)) return Promise.resolve();
-    var normalizedCode = code.trim().toUpperCase();
+    if (!client || !currentUser || !code || joinRoomInFlight || (handlingPendingInvite && !isPendingAttempt)) return Promise.resolve();
+    joinRoomInFlight = true;
+    var joinButton = $('online-join-room');
     var codeInput = $('online-join-code');
+    joinButton.disabled = true;
+    joinButton.setAttribute('aria-busy', 'true');
+    joinButton.textContent = 'Joining…';
+    codeInput.disabled = true;
+    var normalizedCode = code.trim().toUpperCase();
     if (pendingInvite && codeInput) codeInput.value = normalizedCode;
-    return callRpc('join_room', { p_invite_code: normalizedCode })
+    announce('Joining room…');
+    var request;
+    try { request = callRpc('join_room', { p_invite_code: normalizedCode }); }
+    catch (error) { request = Promise.reject(error); }
+    return Promise.resolve(request)
       .then(function (result) {
         var attached = attachRoom(result);
         return Promise.resolve(attached).then(function (room) {
@@ -1687,6 +1698,13 @@
       .catch(function (error) {
         if (pendingInvite && codeInput) codeInput.value = normalizedCode;
         announce('Could not join room: ' + errorText(error), true);
+      })
+      .finally(function () {
+        joinRoomInFlight = false;
+        joinButton.disabled = false;
+        joinButton.removeAttribute('aria-busy');
+        joinButton.textContent = 'Join';
+        codeInput.disabled = false;
       });
   }
   function handleNativeCallback(url) {
