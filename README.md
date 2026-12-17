@@ -8,11 +8,11 @@ Local modes include computer players (**Easy, Normal, Hard**), pass & play for 2
 **Privacy policy:** https://offerpk.github.io/offline-ludo/privacy.html
 **Android downloads (signed AAB/APK):** [Releases](https://github.com/OfferPk/offline-ludo/releases)
 
-> **Version status:** the source on `main` is **v1.9.2** (`package.json` and Android `versionName 1.9.2`, `versionCode 39`). The latest published GitHub Release is **[v1.9.1](https://github.com/OfferPk/offline-ludo/releases/tag/v1.9.1)** — v1.9.2 has not been released yet, so the downloadable APK/AAB in the install steps below is v1.9.1 while the browser version above serves the current `main` build.
+> **Version status:** the source on `main` is **v1.9.2** (`package.json` and Android `versionName 1.9.2`, `versionCode 39`), and the latest published GitHub Release is **[v1.9.2](https://github.com/OfferPk/offline-ludo/releases/tag/v1.9.2)** — the downloadable APK/AAB in the install steps below is v1.9.2, and the browser version above serves the current `main` build.
 
 ### Install on Android
 
-1. Open the [latest release (v1.9.1)](https://github.com/OfferPk/offline-ludo/releases/tag/v1.9.1) and download **`offline-ludo-v1.9.1.apk`** (the `.aab` file is the Google Play bundle, not for direct install).
+1. Open the [latest release (v1.9.2)](https://github.com/OfferPk/offline-ludo/releases/tag/v1.9.2) and download **`offline-ludo-v1.9.2.apk`** (the `.aab` file is the Google Play bundle, not for direct install).
 2. Open the downloaded APK on your phone and allow installs from your browser/files app if Android asks.
 3. The app installs as **Online Ludo** (`com.offerpk.offlineludo`); installing a newer APK over an older one keeps your local saves and progress.
 
@@ -172,8 +172,8 @@ ANDROID_KEYSTORE_FILE=/path/upload.jks KEYSTORE_PASSWORD=... KEY_ALIAS=upload KE
 
 See **[`store/LAUNCH-CHECKLIST.md`](store/LAUNCH-CHECKLIST.md)** (it opens with a Roman Urdu summary), [`store/listing-en.md`](store/listing-en.md) and [`store/play-console-answers.md`](store/play-console-answers.md).
 
-1. Bump `versionCode` (+1 every upload) and `versionName` in `android/app/build.gradle`, keep `package.json` `version` in step, and switch to your real AdMob IDs when ready (the repo still uses Google test IDs, `IS_TESTING: true`). The current source is already **v1.9.2 / versionCode 39**, ahead of the latest published release **v1.9.1**.
-2. Tag the release, e.g. `git tag v1.9.2 && git push origin v1.9.2`. CI attaches `offline-ludo-v1.9.2.aab` and `.apk` to a Release.
+1. Bump `versionCode` (+1 every upload) and `versionName` in `android/app/build.gradle`, keep `package.json` `version` in step, and switch to your real AdMob IDs when ready (the repo still uses Google test IDs, `IS_TESTING: true`). The current source is **v1.9.2 / versionCode 39**, matching the latest published release **v1.9.2**.
+2. Tag the release, e.g. `git tag vX.Y.Z && git push origin vX.Y.Z` for the next version. CI attaches `offline-ludo-vX.Y.Z.aab` and `.apk` to a Release.
 3. Upload the `.aab` in Play Console with **Play App Signing** turned on. The CI keystore is your **upload key**.
 
 ## Offline backup restore
