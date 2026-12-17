@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
 const puppeteer = require(process.env.PUPPETEER || 'puppeteer-core');
+const verifyReadyToggleGuard = require('./online-ready-toggle.helper');
 const webRoot = path.resolve(__dirname, '..', 'www');
 const mime = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
@@ -60,6 +61,12 @@ async function testWaitingRoomRestoration(page) {
   fs.mkdirSync(path.dirname(previewPath), { recursive: true });
   await page.screenshot({ path: previewPath });
 }
+async function captureRoomPreview(page) {
+  if (!process.env.PREVIEW_DIR) return;
+  await fs.promises.mkdir(process.env.PREVIEW_DIR, { recursive: true });
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.screenshot({ path: path.join(process.env.PREVIEW_DIR, 'mobile.png'), fullPage: true });
+}
 (async () => {
   let localServer = null;
   const readinessOnly = process.argv.includes('--readiness-only');
@@ -105,7 +112,7 @@ async function testWaitingRoomRestoration(page) {
         clientCalls: [], authCalls: [], rpcCalls: [], channels: [], authListeners: [],
         removedChannels: 0, activeRoomId: null, failRpc: null, failAuth: null, session: resumeFixture && resumeFixture.session || null,
         delayRpc: null, delayRpcMs: 0,
-        delayNextRead: null,
+        delayNextRead: null, deferNextReadyRpc: false, releaseReadyRpc: null,
         actionResponses: {}, chessActionResponses: {}, championship: null, rollCount: 0, forceChessStale: false, dropChessResponseAfterCommit: false, dropNextDrawResponseAfterCommit: false,
         tables: resumeFixture && resumeFixture.tables || {
           profiles: [
@@ -312,6 +319,15 @@ async function testWaitingRoomRestoration(page) {
                 const member = state.tables.room_members.find(row => row.room_id === args.p_room_id && row.user_id === 'user-one');
                 if (member) member.ready = args.p_ready;
                 data = { ready: args.p_ready };
+                if (state.deferNextReadyRpc) {
+                  state.deferNextReadyRpc = false;
+                  return new Promise(resolve => {
+                    state.releaseReadyRpc = () => {
+                      state.releaseReadyRpc = null;
+                      resolve({ data, error: null });
+                    };
+                  });
+                }
               } else if (name === 'start_room') {
                 const room = state.tables.rooms.find(row => row.id === args.p_room_id);
                 if (room) room.status = 'active';
@@ -552,6 +568,38 @@ async function testWaitingRoomRestoration(page) {
     assert.deepEqual(sdkRequests, [], 'mocked Supabase client prevents external SDK or project traffic in this deterministic test');
 
     await page.waitForFunction(() => document.querySelector('#online-account-panel').classList.contains('hidden') === false && document.querySelector('#online-profile-name').value === 'Alice');
+    if (process.env.ONLINE_JOIN_GUARD_ONLY === '1') {
+      await page.$eval('#online-join-code', el => { el.value = 'invite-room-code'; });
+      if (process.env.PREVIEW_DIR) {
+        await fs.promises.mkdir(process.env.PREVIEW_DIR, { recursive: true });
+        await page.$eval('#online-join-code', el => el.scrollIntoView({ block: 'center' }));
+        await page.screenshot({ path: path.join(process.env.PREVIEW_DIR, 'mobile.png'), fullPage: true });
+      }
+      const pendingState = await page.evaluate(() => {
+        const button = document.querySelector('#online-join-room');
+        const state = window.__mockBackend;
+        button.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+        const firstClick = { disabled: button.disabled, codeDisabled: document.querySelector('#online-join-code').disabled, ariaBusy: button.getAttribute('aria-busy'), label: button.textContent, status: document.querySelector('#online-status').textContent };
+        button.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+        return { firstClick, joinCalls: state.rpcCalls.filter(call => call.name === 'join_room').length };
+      });
+      assert.equal(pendingState.joinCalls, 1, 'two synchronous Join events send only one room-join RPC');
+      assert.deepEqual(pendingState.firstClick, { disabled: true, codeDisabled: true, ariaBusy: 'true', label: 'Joining…', status: 'Joining room…' }, 'the Join control, code field, and live status expose the pending state immediately');
+      await page.waitForFunction(() => !document.querySelector('#online-room-card').classList.contains('hidden') && !document.querySelector('#online-join-room').disabled);
+      assert.equal(await page.$eval('#online-join-room', el => el.getAttribute('aria-busy')), null, 'the busy state clears after the room is attached');
+      assert.equal(await page.$eval('#online-join-code', el => el.disabled), false, 'the invite field becomes available again after completion');
+      await page.click('#online-leave-room');
+      await page.waitForFunction(() => document.querySelector('#online-room-card').classList.contains('hidden'));
+      await page.evaluate(() => { window.__mockBackend.failRpc = 'join_room'; });
+      await page.$eval('#online-join-code', el => { el.value = 'retry-room-code'; });
+      await page.click('#online-join-room');
+      await page.waitForFunction(() => document.querySelector('#online-status').textContent.includes('Could not join room:'));
+      await page.waitForFunction(() => !document.querySelector('#online-join-room').disabled && !document.querySelector('#online-join-code').disabled);
+      assert.equal(await page.$eval('#online-join-room', el => el.textContent), 'Join', 'a failed join restores the original control label for retry');
+      assert.deepEqual(errors, [], 'the join single-flight flow has no uncaught JavaScript errors');
+      console.log('Online invite-join single-flight browser regression passed.');
+      return;
+    }
     const signInCall = await page.evaluate(() => window.__mockBackend.authCalls.find(call => call.method === 'signInWithPassword'));
     assert.equal(signInCall.email, 'alice@example.test', 'typed email is passed to Supabase Auth');
     assert.equal(Object.hasOwn(signInCall, 'password'), false, 'auth mock records no password value');
@@ -631,6 +679,14 @@ async function testWaitingRoomRestoration(page) {
 
     await page.click('#online-quick-match');
     await page.waitForFunction(() => !document.querySelector('#online-room-card').classList.contains('hidden') && document.querySelector('#online-room-mode').textContent.startsWith('Classic · 2 seats'));
+    assert.equal(await page.$eval('#online-room-entry', el => el.classList.contains('hidden')), true, 'room-entry actions are hidden while a table is open');
+    assert.equal(await page.$eval('#online-room-entry-note', el => !el.classList.contains('hidden')), true, 'the user is told to leave the current table before matchmaking again');
+    await captureRoomPreview(page);
+    await verifyReadyToggleGuard(page);
+    if (process.env.ONLINE_READY_GUARD_ONLY === '1') {
+      console.log('Online Ludo Ready-toggle browser checks passed (duplicate submission blocked; success and failure both clear pending state).');
+      return;
+    }
     assert.match(await page.$eval('#online-room-roster', el => el.textContent), /Alice Online[\s\S]*Bob/, 'matchmaking loads a room roster with cloud names');
     await page.evaluate(() => {
       const state = window.__mockBackend;
@@ -639,15 +695,31 @@ async function testWaitingRoomRestoration(page) {
       state.emit('profiles', { event: 'UPDATE', old: { id: 'user-two' }, new: bob });
     });
     await page.waitForFunction(() => document.querySelector('#online-room-roster').textContent.includes('Bobby Live'));
-    await page.click('#online-ready');
-    await page.waitForFunction(() => document.querySelector('#online-ready').textContent === 'Mark not ready');
     assert.ok((await page.evaluate(() => window.__mockBackend.snapshot())).channels.some(channel => channel.tables.includes('room_members')), 'room roster/status changes subscribe through Realtime');
 
     await page.click('#online-leave-room');
     await page.waitForFunction(() => document.querySelector('#online-room-card').classList.contains('hidden'));
+    assert.equal(await page.$eval('#online-room-entry', el => !el.classList.contains('hidden')), true, 'leaving a room restores matchmaking and invite controls');
+    assert.equal(await page.$eval('#online-room-entry-note', el => el.classList.contains('hidden')), true, 'the room-entry note disappears after leaving');
     await page.click('#online-create-room');
     await page.waitForFunction(() => !document.querySelector('#online-room-card').classList.contains('hidden') && document.querySelector('#online-invite-code').value === 'HOSTROOM12345678');
     assert.equal(await page.$eval('#online-start-room', button => button.disabled), true, 'the host cannot start until every room member is ready');
+    assert.equal(await page.$eval('#online-room-entry', el => el.classList.contains('hidden')), true, 'creating a room also hides other room-entry actions');
+    if (process.env.ROOM_ENTRY_ONLY) {
+      await page.click('#online-leave-room');
+      await page.waitForFunction(() => document.querySelector('#online-room-card').classList.contains('hidden'));
+      assert.equal(await page.$eval('#online-room-entry', el => !el.classList.contains('hidden')), true, 'leaving a created room restores the room-entry actions');
+      await page.$eval('#online-join-code', el => { el.value = ' invite-room-code '; });
+      await page.click('#online-join-room');
+      await page.waitForFunction(() => !document.querySelector('#online-room-card').classList.contains('hidden') && document.querySelector('#online-invite-code').value === 'INVITEROOM123456');
+      assert.equal(await page.$eval('#online-room-entry', el => el.classList.contains('hidden')), true, 'joining by invite hides the room-entry actions');
+      await page.click('#online-leave-room');
+      await page.waitForFunction(() => document.querySelector('#online-room-card').classList.contains('hidden'));
+      assert.equal(await page.$eval('#online-room-entry', el => !el.classList.contains('hidden')), true, 'leaving an invite room restores the room-entry actions');
+      assert.deepEqual(errors, [], 'focused room-entry flow has no uncaught JavaScript errors');
+      console.log('Online room-entry lifecycle passed (quick match, create, invite join, and leave).');
+      return;
+    }
     await page.click('#online-ready');
     await page.waitForFunction(() => document.querySelector('#online-ready').textContent === 'Mark not ready');
     assert.equal(await page.$eval('#online-start-room', button => button.disabled), false, 'the start control enables when at least two players are all ready');
@@ -812,6 +884,7 @@ async function testWaitingRoomRestoration(page) {
     assert.equal(await page.evaluate(() => window.__mockBackend.rpcCalls.filter(call => call.name === 'leave_room').length), leaveCallsBeforeActiveLeave, 'no leave request is sent before the player confirms');
     await page.click('#confirm-yes');
     await page.waitForFunction(() => document.querySelector('#online-room-card').classList.contains('hidden'));
+    assert.equal(await page.$eval('#online-room-entry', el => !el.classList.contains('hidden')), true, 'leaving an active Classic match restores matchmaking');
     await page.$eval('#online-capacity', el => { el.value = '3'; el.dispatchEvent(new Event('change', { bubbles: true })); });
     await page.select('#online-mode', 'ludo_chess');
     assert.equal(await page.$eval('#online-capacity', el => el.value + ':' + el.disabled), '2:true', 'Chess mode forces and locks a two-player table');
@@ -821,6 +894,7 @@ async function testWaitingRoomRestoration(page) {
     await page.select('#online-mode', 'ludo_chess');
     await page.click('#online-create-room');
     await page.waitForFunction(() => !document.querySelector('#online-room-card').classList.contains('hidden') && document.querySelector('#online-invite-code').value === 'INVITEROOM123456');
+    assert.equal(await page.$eval('#online-room-entry', el => el.classList.contains('hidden')), true, 'Ludo Chess rooms use the same one-current-room navigation state');
     await page.waitForFunction(() => document.querySelector('#online-room-mode').textContent.startsWith('Ludo Chess · 2 seats'));
     await page.click('#online-ready');
     await page.waitForFunction(() => document.querySelector('#online-ready').textContent === 'Mark not ready');
@@ -1146,12 +1220,17 @@ async function testWaitingRoomRestoration(page) {
 
     await page.click('#online-leave-room');
     await page.waitForFunction(() => document.querySelector('#online-room-card').classList.contains('hidden'));
+    assert.equal(await page.$eval('#online-room-entry', el => !el.classList.contains('hidden')), true, 'leaving a completed Chess room restores the room-entry controls');
     await page.select('#online-mode', 'classic');
     await page.$eval('#online-join-code', el => { el.value = ' invite-room-code '; });
     await page.click('#online-join-room');
     await page.waitForFunction(() => !document.querySelector('#online-room-card').classList.contains('hidden') && document.querySelector('#online-invite-code').value === 'INVITEROOM123456');
+    assert.equal(await page.$eval('#online-room-entry', el => el.classList.contains('hidden')), true, 'joining with an invite also hides room-entry controls');
     assert.equal(await page.evaluate(() => window.__mockBackend.rpcCalls.findLast(call => call.name === 'join_room').args.p_invite_code), 'INVITE-ROOM-CODE', 'join-by-code normalizes invite codes before calling the RPC');
 
+    await page.click('#online-leave-room');
+    await page.waitForFunction(() => document.querySelector('#online-room-card').classList.contains('hidden'));
+    assert.equal(await page.$eval('#online-room-entry', el => !el.classList.contains('hidden')), true, 'leaving an invite room restores the room-entry controls');
     await page.evaluate(() => { window.__mockBackend.failRpc = 'quick_match_wager'; });
     await page.click('#online-quick-match');
     await page.waitForFunction(() => document.querySelector('#online-status').textContent.includes('Matchmaking failed: The matching service is unavailable.'));
