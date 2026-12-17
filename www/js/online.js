@@ -819,19 +819,33 @@
     renderRoomEntryControls();
     renderRoomRules(room);
     card.classList.toggle('hidden', !room);
-    if (!room) { $('online-chess-resume').classList.add('hidden'); renderMatch(); return; }
+    if (!room) { $('online-start-room').disabled = true; $('online-chess-resume').classList.add('hidden'); renderMatch(); return; }
     if (room.status === 'completed' || room.status === 'cancelled' || (room.matchState && room.matchState.state && room.matchState.state.phase === 'over')) setRoomConnectionState('ended');
+    var roster = Array.isArray(room.roster) ? room.roster : [];
+    var readyCount = roster.filter(function (member) { return !!member.ready; }).length;
+    var unreadyCount = roster.length - readyCount;
+    var isHost = room.created_by === (currentUser && currentUser.id);
+    // Championship tables seat both players ready and hide the Ready control,
+    // so the readiness gate only applies to ordinary waiting rooms.
+    var canStart = room.status === 'waiting' && isHost && (!!room.championship_match || (roster.length >= 2 && unreadyCount === 0));
     var entryFee = Math.max(0, Number(room.entry_fee) || 0);
-    var pool = entryFee * (room.roster ? room.roster.length : 0);
+    var pool = entryFee * roster.length;
     $('online-room-mode').textContent = modeLabel(room.mode) + ' · ' + room.capacity + ' seats' + (room.championship_match ? ' · Championship bracket' : entryFee ? ' · ' + entryFee.toLocaleString('en-US') + ' cloud coins each' : ' · free');
     $('online-room-status').textContent = room.championship_match
       ? room.status === 'active' ? 'Championship match in progress. The server validates the board; leaving counts as a forfeit and advances your opponent.' : room.status === 'completed' ? 'Championship match complete. Refresh your bracket for the next round or final result.' : room.status === 'cancelled' ? 'Championship match forfeited or cancelled. The remaining player may advance.' : 'Championship match · both players are seated and ready. The host starts the round; leaving now advances the opponent by forfeit.'
       : room.status === 'active'
       ? (room.matchState ? (room.mode === 'ludo_chess' ? 'Ludo Chess is active. Legal moves and match state are validated by the server.' : 'Online Classic match is active. Dice and moves are validated by the server.' + (entryFee ? ' · ' + pool.toLocaleString('en-US') + ' cloud coins are in the winner pool.' : '')) : 'This table predates the current online gameplay update. Create a new table to play online.')
-      : room.status === 'completed' ? 'This table is complete.' + (entryFee ? ' The full ' + pool.toLocaleString('en-US') + '-coin pool has been settled to the winner.' : '') : room.status === 'cancelled' ? 'This table was cancelled.' + (entryFee ? ' Escrowed entry fees were returned.' : '') : 'Waiting for players to join and ready up.' + (entryFee ? ' Each player pays ' + entryFee.toLocaleString('en-US') + ' cloud coins when the host starts; current pool: ' + pool.toLocaleString('en-US') + '.' : '');
+      : room.status === 'completed' ? 'This table is complete.' + (entryFee ? ' The full ' + pool.toLocaleString('en-US') + '-coin pool has been settled to the winner.' : '') : room.status === 'cancelled' ? 'This table was cancelled.' + (entryFee ? ' Escrowed entry fees were returned.' : '')
+        : roster.length < 2 ? 'Waiting for players · ' + roster.length + '/2 minimum players joined; ' + readyCount + ' ready.' + (entryFee ? ' Each player pays ' + entryFee.toLocaleString('en-US') + ' cloud coins when the host starts; current pool: ' + pool.toLocaleString('en-US') + '.' : '')
+          : unreadyCount ? roster.length + ' players joined · ' + readyCount + '/' + roster.length + ' ready. The host can start when everyone is ready.' + (entryFee ? ' Each player pays ' + entryFee.toLocaleString('en-US') + ' cloud coins when the host starts; current pool: ' + pool.toLocaleString('en-US') + '.' : '')
+            : roster.length + ' players joined · everyone is ready. The host can start the table.' + (entryFee ? ' Each player pays ' + entryFee.toLocaleString('en-US') + ' cloud coins when the host starts; current pool: ' + pool.toLocaleString('en-US') + '.' : '');
     $('online-invite-code').value = room.inviteCode || '';
-    $('online-start-room').classList.toggle('hidden', room.status !== 'waiting' || room.created_by !== (currentUser && currentUser.id));
-    $('online-start-room').textContent = room.championship_match ? 'Start Championship match' : 'Start table';
+    var startButton = $('online-start-room');
+    startButton.classList.toggle('hidden', room.status !== 'waiting' || !isHost);
+    startButton.textContent = room.championship_match ? 'Start Championship match' : 'Start table';
+    startButton.disabled = !canStart;
+    startButton.title = canStart ? 'Start the table.' : room.status !== 'waiting' ? '' : roster.length < 2 ? 'At least two players must join before the match can start.' : unreadyCount ? 'Every player must be ready before the match can start.' : '';
+    startButton.setAttribute('aria-describedby', 'online-room-status');
     $('online-ready').classList.toggle('hidden', room.status !== 'waiting' || !!room.championship_match);
     $('online-ready').textContent = room.myReady ? 'Mark not ready' : 'Ready';
     $('online-ready').setAttribute('aria-pressed', String(!!room.myReady));
