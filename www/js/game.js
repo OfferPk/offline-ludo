@@ -9,12 +9,13 @@
   var SAVE_KEY = 'crossfour.save.v3', CHECKPOINT_KEY = 'crossfour.save.checkpoint.v3';
   var V2_KEY = 'crossfour.save.v2', OLD_KEY = 'crossfour.save.v1';
   var TUTORIAL_KEY = 'crossfour.tutorial.v1';
+  var lastOfflineTurnAnnouncement = '';
   var tutorial = { active: false, intro: false, firstMove: false };
   var NAMES = SK.SEAT_NAMES;
   var LEVEL_NAMES = { easy: 'Easy', medium: 'Normal', hard: 'Hard' };
   var ACCENT = { graphite: ['#f4b740', '#1c1504'], linen: ['#2b3140', '#ffffff'], walnut: ['#e0a232', '#231605'], aurora: ['#27e0b3', '#03261d'], midnight: ['#6aa8ff', '#071018'], timber: ['#c47a32', '#2a1808'],
     // v1.6.4 light-theme contrast: deep accents on pale skins (pale amber on cream was unreadable).
-    desert: ['#8f5212', '#ffffff'], candy: ['#a3306b', '#ffffff'], sakura: ['#a3364b', '#ffffff'], frost: ['#28609f', '#ffffff'] };
+    desert: ['#8f5212', '#ffffff'], candy: ['#a3306b', '#ffffff'], sakura: ['#a3364b', '#ffffff'], frost: ['#28609f', '#ffffff'], monsoon: ['#2fd6a7', '#04241c'], 'kite-festival': ['#b8401f', '#ffffff'] };
   // v1.6.4 UI chrome tokens. The board canvas keeps each skin's own palette untouched; only page text/chrome changes.
   // Classic Wood has a light board on a dark walnut page, so its chrome (text, chips, cards) follows the dark styles.
   var UI_CHROME = { timber: { dark: true, ink: '#fdf5e6', muted: '#ead6b4' } };
@@ -30,13 +31,18 @@
     { id: 'sapphire', rim0: '#eef4ff', rim1: '#a8c4e8', rim2: '#2a4e82', glassHi: '#b8d8ff', glassMid: '#3d7ef0', glassLo: '#143a78' }
   ];
   var TOKEN_EVOLUTION = window.TokenEvolution;
+  var DailySpin = window.DailySpin;
+  var ProgressionRewards = window.ProgressionRewards;
+  var Championship = window.Championship;
+  var TOKEN_SKINS = window.TokenSkins;
+  var DAILY = window.Daily;
   var UNDO_MS = 2200, TIMER_MS = 20000, AUTO_ROLL_MS = 4000, MOVE_DECIDE_MS = 4000, FREE_UNDOS = 3;
   var PHRASES = ['Good luck!', 'Nice move!', 'Oops!', 'So close!', 'Well played!', "Let's go!", 'Not again…', 'Your turn!'];
 
   // ---------------- save ----------------
   function defaults() {
     return {
-      coins: 0, xp: 0, tokenEvo: 1, tokenEvoUnlocked: 1, owned: { boards: ['graphite', 'linen', 'midnight', 'timber'], dice: ['ivory'] }, board: 'graphite', dice: 'ivory',
+      coins: 0, xp: 0, tokenEvo: 1, tokenEvoUnlocked: 1, tokenSkin: 'classic', tokenSkinsOwned: ['classic'], tokenSkinStats: TOKEN_SKINS ? TOKEN_SKINS.normalize({}).stats : {}, owned: { boards: ['graphite', 'linen', 'midnight', 'timber'], dice: ['ivory'] }, board: 'graphite', dice: 'ivory',
       settings: { sound: true, haptics: true, auto: true, fast: false, undo: true, timer: false, chat: true },
       rules: L.normRules({}),
       setup: {
@@ -45,9 +51,20 @@
         mode: { ai: 'classic', pass: 'classic' }
       },
       stats: { played: 0, won: 0, streak: 0, captures: 0, home: 0, sixes: 0, pass: 0, events: 0, vs: { easy: [0, 0], medium: [0, 0], hard: [0, 0] }, mystery: [0, 0], lucky: [0, 0], quick: [0, 0], team: [0, 0], arrow: [0, 0], friendly: [0, 0], duel: [0, 0], four: [0, 0] },
-      flags: { diamondCollection: true }, game: null, ad: {}
-
+      flags: { diamondCollection: true, crownFrame: false, championshipCrown: false },
+      dailySpinAt: 0, rewardClaims: [], moveSpeed: 'normal', history: [], championship: null, game: null, ad: {}, daily: DAILY ? DAILY.normalize({}) : {}
     };
+  }
+  /* v1.9.1 token move speed (per-square hop time, ms) and a short local match history. */
+  var MOVE_SPEEDS = { relaxed: 210, normal: 150, quick: 100 }, HISTORY_MAX = 20;
+  var HISTORY_MODES = ['classic', 'mystery', 'lucky', 'quick', 'team', 'arrow', 'friendly'];
+  function normalizeHistory(a) {
+    if (!Array.isArray(a)) return [];
+    return a.filter(function (h) {
+      return isRecord(h) && isCount(h.at) && HISTORY_MODES.indexOf(h.mode) >= 0 && isInt(h.place, 1, 4) && isInt(h.players, 2, 4) && isCount(h.coins) && isCount(h.xp);
+    }).slice(0, HISTORY_MAX).map(function (h) {
+      return { at: h.at, mode: h.mode, place: h.place, players: h.players, coins: h.coins, xp: h.xp, practice: h.practice === true, vsAi: h.vsAi === true, champ: h.champ === true };
+    });
   }
   function isRecord(x) { return !!x && typeof x === 'object' && !Array.isArray(x); }
   function isInt(x, min, max) { return typeof x === 'number' && isFinite(x) && Math.floor(x) === x && x >= min && x <= max; }
@@ -81,7 +98,7 @@
     })) return false;
     var ruleKeys = Object.keys(L.normRules({}));
     if (!ruleKeys.every(function (k) { return k === 'rollStyle' ? (st.rules[k] === 'star' || st.rules[k] === 'classic') : typeof st.rules[k] === 'boolean'; })) return false;
-    if (!st.effects.every(function (e) { return isRecord(e) && ['shield', 'freeze'].indexOf(e.type) >= 0 && isInt(e.seat, 0, 3) && isInt(e.piece, 0, 3) && isCount(e.at); })) return false;
+    if (!st.effects.every(function (e) { return isRecord(e) && ['shield', 'freeze', 'vine'].indexOf(e.type) >= 0 && isInt(e.seat, 0, 3) && isInt(e.piece, 0, 3) && isCount(e.at); })) return false;
     if (!st.tiles.every(function (t) { return isRecord(t) && isInt(t.abs, 0, 51) && ['boost', 'chaos', 'danger'].indexOf(t.kind) >= 0 && isCount(t.until); })) return false;
     if (st.phase === 'choose' && (!isRecord(st.pending) || ['revenge', 'swap', 'wild'].indexOf(st.pending.type) < 0 || !isInt(st.pending.seat, 0, 3) || !Array.isArray(st.pending.options))) return false;
     if (st.phase !== 'choose' && st.pending != null) return false;
@@ -114,6 +131,13 @@
     if (!isRecord(raw)) return null;
     var d = defaults(), s = d;
     s.coins = safeCounter(raw.coins, d.coins); s.xp = safeCounter(raw.xp, d.xp);
+    s.dailySpinAt = safeCounter(raw.dailySpinAt, 0);
+    s.moveSpeed = MOVE_SPEEDS[raw.moveSpeed] ? raw.moveSpeed : 'normal';
+    s.history = normalizeHistory(raw.history);
+    s.rewardClaims = Array.isArray(raw.rewardClaims) ? raw.rewardClaims.filter(function (level, i, list) {
+      return [2, 5, 10].indexOf(level) >= 0 && list.indexOf(level) === i;
+    }) : [];
+    s.championship = Championship && Championship.valid(raw.championship) ? JSON.parse(JSON.stringify(raw.championship)) : null;
     if (isRecord(raw.owned)) {
       ['boards', 'dice'].forEach(function (kind) { s.owned[kind] = window.SkinShop.normalizeOwned(raw.owned[kind], d.owned[kind]); });
     }
@@ -122,6 +146,8 @@
       s.tokenEvo = TOKEN_EVOLUTION.clampLevel(safeCounter(raw.tokenEvo, d.tokenEvo) || 1);
       if (s.tokenEvo > s.tokenEvoUnlocked) s.tokenEvo = s.tokenEvoUnlocked;
     } else { s.tokenEvo = 1; s.tokenEvoUnlocked = 1; }
+    if (TOKEN_SKINS) { var nsk = TOKEN_SKINS.normalize(raw); s.tokenSkinsOwned = nsk.owned; s.tokenSkin = nsk.equipped; s.tokenSkinStats = nsk.stats; }
+    if (DAILY) s.daily = DAILY.normalize(raw.daily);
     s.board = SK.BOARDS.some(function (x) { return x.id === raw.board; }) ? raw.board : d.board;
     s.dice = SK.DICE.some(function (x) { return x.id === raw.dice; }) ? raw.dice : d.dice;
     if (isRecord(raw.settings)) Object.keys(d.settings).forEach(function (k) { s.settings[k] = typeof raw.settings[k] === 'boolean' ? raw.settings[k] : d.settings[k]; });
@@ -152,16 +178,19 @@
     if (validGame(raw.game)) {
       s.game = JSON.parse(JSON.stringify(raw.game));
       delete s.game.timerTk; delete s.game.actor; s.game.undo = null; s.game.sel = null;
+      if (!isCount(s.game.entryFee) || [0, 50, 100, 500].indexOf(s.game.entryFee) < 0) s.game.entryFee = 0;
+      if (!isCount(s.game.stakePaid)) s.game.stakePaid = 0;
+      if (s.game.championshipStage !== 0 && s.game.championshipStage !== 1 && s.game.championshipStage !== 2) s.game.championshipStage = null;
       s.game.st.moves = s.game.st.phase === 'move' ? L.queueMoves(s.game.st) : [];
     } else s.game = null;
     return s;
   }
   function validSave(s) {
-    if (!isRecord(s) || !Object.prototype.hasOwnProperty.call(s, 'game') || !isCount(s.coins) || !isCount(s.xp) || !isRecord(s.owned) || !Array.isArray(s.owned.boards) || !Array.isArray(s.owned.dice) ||
+    if (!isRecord(s) || !Object.prototype.hasOwnProperty.call(s, 'game') || !isCount(s.coins) || !isCount(s.xp) || !isCount(s.dailySpinAt) || !Array.isArray(s.rewardClaims) || !s.rewardClaims.every(function (level, i, claims) { return [2, 5, 10].indexOf(level) >= 0 && claims.indexOf(level) === i; }) || !isRecord(s.owned) || !Array.isArray(s.owned.boards) || !Array.isArray(s.owned.dice) ||
         !s.owned.boards.every(function (id) { return typeof id === 'string' && id.length <= 32; }) || !s.owned.dice.every(function (id) { return typeof id === 'string' && id.length <= 32; }) ||
-        !isInt(s.tokenEvo, 1, 5) || !isInt(s.tokenEvoUnlocked, 1, 5) || s.tokenEvo > s.tokenEvoUnlocked ||
+        !isInt(s.tokenEvo, 1, 5) || !isInt(s.tokenEvoUnlocked, 1, 5) || s.tokenEvo > s.tokenEvoUnlocked || (TOKEN_SKINS && !TOKEN_SKINS.isValid(s)) ||
         !SK.BOARDS.some(function (x) { return x.id === s.board; }) || !SK.DICE.some(function (x) { return x.id === s.dice; }) || !isRecord(s.settings) ||
-        !isRecord(s.rules) || !isRecord(s.setup) || !isRecord(s.stats) || !isRecord(s.ad) || !(s.game === null || validGame(s.game))) return false;
+        !isRecord(s.rules) || !isRecord(s.setup) || !isRecord(s.stats) || !isRecord(s.ad) || !(s.championship === null || (Championship && Championship.valid(s.championship))) || !(s.game === null || validGame(s.game))) return false;
     if (!Object.keys(defaults().settings).every(function (k) { return typeof s.settings[k] === 'boolean'; })) return false;
     if (s.flags !== undefined && (!isRecord(s.flags) || !Object.keys(s.flags).every(function (k) { return typeof s.flags[k] === 'boolean'; }))) return false;
     if (!Object.keys(defaults().rules).every(function (k) { return k === 'rollStyle' ? ['star', 'classic'].indexOf(s.rules[k]) >= 0 : typeof s.rules[k] === 'boolean'; })) return false;
@@ -185,6 +214,22 @@
   loadResult.data = save;
   var saveWriteFailed = false;
   var lastSaveError = null;
+  function updateSaveWarning(reason) {
+    var warning = $('save-warning');
+    warning.textContent = reason === 'stale-write'
+      ? 'Another tab saved newer progress. Reload this tab before continuing; changes here can no longer be saved.'
+      : 'Save failed. Your latest progress may not be saved on this device. Keep the app open and check device storage.';
+    warning.classList.remove('hidden');
+  }
+  function markStaleSave() {
+    lastSaveError = { reason: 'stale-write', stage: 'conflict' };
+    saveWriteFailed = true;
+    updateSaveWarning('stale-write');
+  }
+  window.addEventListener('storage', function (event) {
+    if ((event.key !== SAVE_KEY && event.key !== null) || event.oldValue === event.newValue) return;
+    markStaleSave();
+  });
   function persist() {
     var result;
     try {
@@ -195,9 +240,7 @@
     if (!result.ok) {
       lastSaveError = { reason: result.reason, stage: result.stage };
       if (!saveWriteFailed) {
-        var warning = $('save-warning');
-        warning.textContent = 'Save failed. Your latest progress may not be saved on this device. Keep the app open and check device storage.';
-        warning.classList.remove('hidden');
+        updateSaveWarning(result.reason);
       }
       saveWriteFailed = true;
       return false;
@@ -210,13 +253,38 @@
     }
     return true;
   }
+  function exportLocalBackup() {
+    var status = $('local-backup-status');
+    function report(message) { if (status) status.textContent = message; }
+    if (!persist()) { report('Backup not created: the current save could not be written. Check the save warning and device storage.'); return; }
+    var snapshot = saveStore.exportSnapshot(save);
+    if (!snapshot) { report('Backup not created: the current offline save did not pass validation.'); return; }
+    if (typeof Blob !== 'function' || !window.URL || typeof window.URL.createObjectURL !== 'function') {
+      report('This browser cannot download a save file. Your local save was not changed.'); return;
+    }
+    var filename = 'crossfour-offline-save-' + new Date().toISOString().slice(0, 10) + '.json';
+    var url = null, link = null;
+    try {
+      url = window.URL.createObjectURL(new Blob([JSON.stringify(snapshot, null, 2) + '\n'], { type: 'application/json' }));
+      link = document.createElement('a'); link.href = url; link.download = filename; link.style.display = 'none';
+      document.body.appendChild(link); link.click(); link.remove();
+      window.setTimeout(function () { window.URL.revokeObjectURL(url); }, 1000);
+      SFX.click(); report('Offline save exported as ' + filename + '. The file is not uploaded.');
+    } catch (e) {
+      if (link && link.parentNode) link.parentNode.removeChild(link);
+      if (url) window.URL.revokeObjectURL(url);
+      report('Could not export the offline save. Your saved progress was not changed.');
+    }
+  }
   var gate = window.AdGate.create(CFG, save.ad); save.ad = gate.state;
   gate.sessionStarted();
   persist();
+  if (ProgressionRewards) ProgressionRewards.collect(save, 0, L.levelFromXp(save.xp).level, persist);
 
   var G = validGame(save.game) ? save.game : null;
   if (!G) save.game = null;
   if (G) {
+    if (window.MatchSummary) G.tally = window.MatchSummary.normalize(G.tally); // v1.8.5: per-match stats survive resume
     G.undo = null; G.sel = null; delete G.timerTk; delete G.actor;
     G.st.moves = G.st.phase === 'move' ? L.queueMoves(G.st) : [];
   }
@@ -233,7 +301,7 @@
   function haptic(kind) {
     if (!save.settings.haptics) return;
     if (!native) {
-      if (navigator.vibrate) { try { navigator.vibrate(kind === 'heavy' || kind === 'warn' ? 36 : kind === 'success' ? [16, 30, 16] : 12); } catch (e) {} }
+      if (navigator.vibrate) { try { navigator.vibrate(kind === 'impact' ? 34 : kind === 'heavy' || kind === 'warn' ? 36 : kind === 'success' ? [16, 30, 16] : 12); } catch (e) {} }
       return;
     }
     var Hp = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Haptics;
@@ -242,7 +310,7 @@
       var task;
       if (kind === 'success') task = Hp.notification({ type: 'SUCCESS' });
       else if (kind === 'warn') task = Hp.notification({ type: 'WARNING' });
-      else task = Hp.impact({ style: kind === 'heavy' ? 'HEAVY' : kind === 'medium' ? 'MEDIUM' : 'LIGHT' });
+      else task = Hp.impact({ style: kind === 'heavy' || kind === 'impact' ? 'HEAVY' : kind === 'medium' ? 'MEDIUM' : 'LIGHT' });
       if (task && typeof task.catch === 'function') task.catch(function () {});
     } catch (e) {}
   }
@@ -251,15 +319,52 @@
     var t = $('toast'); t.textContent = msg; t.classList.remove('hidden');
     clearTimeout(toastTimer); toastTimer = setTimeout(function () { t.classList.add('hidden'); }, ms || 1600);
   }
+  /* v1.8.9 contextual first-time tips (separate local key, not the save). One at a time, dismissible, never blocks play. */
+  var TIPS_KEY = 'crossfour.tips.v1', tipQueue = [], tipShowing = null;
+  var TIPS = {
+    arrow: { title: 'Arrow tiles', text: 'Land exactly on an arrow to jump 4 squares ahead. Opponent tokens you jump over are captured. Passing over an arrow is a normal move.' },
+    danger: { title: 'Red danger cells', text: 'The 3 red cells after each arrow are risky: a token landing on that arrow jumps over them and captures tokens there.' },
+    championship: { title: 'Championship', text: 'One entry covers Quarter-final, Semi-final and Final. Lose any round and the run ends. Only a Final win pays the jackpot and the Crown.' },
+    fee: { title: 'Entry fees', text: 'Fees use virtual coins only. Each seat adds one fee to the pool and the winner takes it. Exit or restart before the end and your fee comes back.' },
+    practice: { title: 'Friendly Pass & Play', text: 'Matches with no computer players are just for fun: small XP, no coins, and they don\u2019t count toward skin unlocks or the Daily challenge.' }
+  };
+  function tipsSeen() { try { var v = JSON.parse(window.localStorage.getItem(TIPS_KEY) || '{}'); return v && typeof v === 'object' ? v : {}; } catch (e) { return {}; } }
+  function markTip(id) { var v = tipsSeen(); v[id] = 1; try { window.localStorage.setItem(TIPS_KEY, JSON.stringify(v)); } catch (e) {} }
+  /** v1.9.1: in-game tips don't follow the player out of the match (they count as seen). */
+  function closeGameTips() {
+    tipQueue = tipQueue.filter(function (id) { return ['arrow', 'danger', 'practice'].indexOf(id) < 0; });
+    if (tipShowing && ['arrow', 'danger', 'practice'].indexOf(tipShowing) >= 0) { markTip(tipShowing); nextTip(); }
+  }
+  function resetTips() {
+    tipQueue = []; nextTip();
+    try { window.localStorage.removeItem(TIPS_KEY); } catch (e) {}
+    var st = document.getElementById('reset-tips-status'); if (st) st.textContent = 'Tips reset. You will see each tip again when it applies.';
+  }
+  function tip(id) {
+    if (!TIPS[id] || tipsSeen()[id] || tipShowing === id || tipQueue.indexOf(id) >= 0) return;
+    tipQueue.push(id); if (!tipShowing) nextTip();
+  }
+  function nextTip() {
+    var card = $('tip-card'); if (!card) return;
+    tipShowing = tipQueue.shift() || null;
+    if (!tipShowing) { card.classList.add('hidden'); return; }
+    $('tip-title').textContent = TIPS[tipShowing].title; $('tip-text').textContent = TIPS[tipShowing].text;
+    card.classList.remove('hidden');
+  }
+  function dismissTip() { if (tipShowing) markTip(tipShowing); nextTip(); }
   function show(id) { $(id).classList.remove('hidden'); }
   function hide(id) { $(id).classList.add('hidden'); }
   function isOpen(id) { return !$(id).classList.contains('hidden'); }
-  function setCoins() { each(document.querySelectorAll('.coins-val'), function (e) { e.textContent = save.coins; }); }
-  function setLevel() { var l = L.levelFromXp(save.xp); $('lvl-badge').textContent = l.level; $('lvl-fill').style.width = Math.round(l.into / l.need * 100) + '%'; }
+  function setCoins() {
+    each(document.querySelectorAll('.coins-val'), function (e) { e.textContent = save.coins.toLocaleString('en-US'); });
+    var wallet = $('btn-coins');
+    if (wallet) wallet.setAttribute('aria-label', save.coins.toLocaleString('en-US') + ' local coins. Open skins or choose an optional offline entry fee.');
+  }
+  function setLevel() { var l = L.levelFromXp(save.xp); $('lvl-badge').textContent = l.level; $('lvl-badge').classList.toggle('has-crown', !!(save.flags.crownFrame || save.flags.championshipCrown)); $('lvl-badge').title = save.flags.championshipCrown ? 'Tournament Champion' : save.flags.crownFrame ? 'Crown Frame unlocked' : 'Player level ' + l.level; $('lvl-fill').style.width = Math.round(l.into / l.need * 100) + '%'; }
   function board() { for (var i = 0; i < SK.BOARDS.length; i++) if (SK.BOARDS[i].id === save.board) return SK.BOARDS[i]; return SK.BOARDS[0]; }
   function dice() { for (var i = 0; i < SK.DICE.length; i++) if (SK.DICE[i].id === save.dice) return SK.DICE[i]; return SK.DICE[0]; }
   function seatColor(s) { return board().seats[s]; }
-  function stepMs() { return save.settings.fast ? 85 : 150; }
+  function stepMs() { return save.settings.fast ? 85 : MOVE_SPEEDS[save.moveSpeed] || 150; }
   function aiDelay() { return save.settings.fast ? 300 : 600; }
 
   // ---------------- skins ----------------
@@ -714,20 +819,76 @@
       var cd = e.querySelector('.cd'); if (cd) cd.textContent = rest ? Math.ceil((t.until - st.turnCount) / n) : ''; // rounds left
     });
   }
-  function buildPieces() {
-    var box = $('pieces'); box.innerHTML = ''; pieceEls = [[], [], [], []];
-    if (!G) return;
-    for (var s = 0; s < 4; s++) {
-      if (!G.st.pieces[s]) continue;
-      var col = seatColor(s);
-      for (var i = 0; i < G.st.pieces[s].length; i++) {
-        var el = document.createElement('button'); el.type = 'button'; el.className = 'pc';
-        var tokNum = i + 1;
+  /* v1.8.0 Token skin layers (original Crossfour art). Drawn inside the pawn SVG (viewBox 0 0 24 36), clipped to the crystal body.
+   * Every skin gets a seat-colour base band so the seat stays readable whatever the material. Animations are transform/opacity only. */
+  function skinLayers(id, gid, body) {
+    var clip = '<clipPath id="gem-clip-' + gid + '"><path d="' + body + '"/></clipPath>';
+    var band = '<path class="sk-band" d="M3.9 27.2c1.6 1.1 4.3 1.75 8.1 1.75s6.5-.65 8.1-1.75c.75.7 1.05 1.4 1 2.15-.15 1.6-2.85 2.55-9.1 2.55s-8.95-.95-9.1-2.55c-.05-.75.25-1.45 1-2.15Z"/>' +
+      '<path class="sk-band-hi" d="M5 28.2c1.7.75 4 1.15 7 1.15s5.3-.4 7-1.15"/>';
+    var inner = '';
+    switch (id) {
+      case 'royal':
+        inner = '<path class="sk-crown" d="M8.6 9.4 9 5.9l1.55 1.55L12 4.9l1.45 2.55L15 5.9l.4 3.5Z"/><circle class="sk-crown-gem" cx="12" cy="7.9" r=".62"/>' +
+          '<path class="sk-filigree" d="M7.2 23.6c1.4.7 3 1 4.8 1s3.4-.3 4.8-1M8.4 21.6c1.1.45 2.3.65 3.6.65s2.5-.2 3.6-.65"/>'; break;
+      case 'diamond':
+        inner = '<path class="sk-facet" d="M12 2.6 8.4 5.6 12 8.6l3.6-3M6.6 7.4 8.4 5.6M17.4 7.4l-1.8-1.8M8.4 5.6v3.6L12 12.4l3.6-3.2V5.6M12 8.6v3.8M7.8 16l4.2 3 4.2-3M12 19v8.6M7.1 24.6 12 22l4.9 2.6"/>' +
+          '<path class="sk-prism" d="M9.2 4.6 10.6 3.8 10.1 5.4Z"/><path class="sk-prism sk-prism-b" d="M14.3 17.2l1.2-.6-.4 1.4Z"/>'; break;
+      case 'galaxy':
+        inner = '<ellipse class="sk-nebula" cx="10.4" cy="9" rx="4.8" ry="3.4"/><ellipse class="sk-nebula sk-nebula-b" cx="13.6" cy="22.6" rx="6.4" ry="3.6"/>' +
+          '<g class="sk-stars"><circle cx="9.4" cy="6.4" r=".45"/><circle cx="14.2" cy="8.8" r=".35"/><circle cx="11.2" cy="16.4" r=".4"/><circle cx="8.6" cy="24.2" r=".38"/><circle cx="15.6" cy="25.4" r=".45"/><circle cx="13" cy="11.2" r=".3"/></g>' +
+          '<g class="sk-stars sk-stars-b"><circle cx="15" cy="5.8" r=".3"/><circle cx="10" cy="20.8" r=".32"/><circle cx="12.6" cy="27.2" r=".36"/></g>'; break;
+      case 'inferno':
+        inner = '<path class="sk-flame" d="M12 27.6c-3.4 0-5.2-2.2-5-4.9.2-2.4 2.1-3.6 2.6-6 1.3 1.2 1.5 2.6 1.3 3.8 1.2-1.9 1.5-4.8.6-7.6 3.1 1.9 5.6 5.4 5.6 9.4 0 3.1-1.9 5.3-5.1 5.3Z"/>' +
+          '<path class="sk-flame-core" d="M12 27.2c-1.7 0-2.7-1.1-2.6-2.6.1-1.3 1-2 1.3-3.2.8.7 1 1.5.9 2.2.7-1 .9-2.5.5-4 1.6 1 2.8 2.8 2.8 4.8 0 1.7-1.1 2.8-2.9 2.8Z"/>'; break;
+      case 'cyber':
+        inner = '<path class="sk-circuit" d="M12 3.4v3.2l-2.2 1.6M12 6.6l2.4 1.4v2.2M8.2 15.6h2.4l1.4 1.6h3.6M12 17.2v6.4l-2.6 1.8H7.4M12 21.2l2.6 1.6v2.6h2"/>' +
+          '<g class="sk-nodes"><circle cx="9.8" cy="8.2" r=".55"/><circle cx="14.4" cy="10.2" r=".55"/><circle cx="15.6" cy="17.2" r=".55"/><circle cx="7.4" cy="25.4" r=".55"/><circle cx="16.6" cy="25.4" r=".55"/></g>'; break;
+      case 'mythic':
+        inner = '<rect class="sk-sweep" x="-6" y="-2" width="6" height="40" transform="rotate(18 12 18)"/>' +
+          '<path class="sk-crest" d="m12 4.4.9 1.9 2 .3-1.45 1.4.35 2-1.8-.95-1.8.95.35-2L9.1 6.6l2-.3Z"/><path class="sk-iris" d="M6.4 20.4c2.6-1.4 8.6-1.4 11.2 0M6 24.4c2.8-1.5 9.2-1.5 12 0"/>'; break;
+      case 'ruby':
+        inner = '<path class="sk-facet sk-facet-gem" d="M12 3.2 9 5.8l3 2.8 3-2.8ZM9 5.8 7.2 8M15 5.8 16.8 8M12 8.6v2.6"/><ellipse class="sk-inlay" cx="12" cy="24.4" rx="2.6" ry="1.2"/>'; break;
+      case 'emerald':
+        inner = '<rect class="sk-facet sk-facet-gem" x="9.2" y="4" width="5.6" height="6.4" rx=".6"/><rect class="sk-facet sk-facet-gem" x="10.4" y="5.2" width="3.2" height="4" rx=".3"/><ellipse class="sk-inlay" cx="12" cy="24.4" rx="2.6" ry="1.2"/>'; break;
+      case 'sapphire':
+        inner = '<path class="sk-asterism" d="M12 4.4v6.6M9.15 6.05l5.7 3.3M14.85 6.05l-5.7 3.3"/><ellipse class="sk-inlay" cx="12" cy="24.4" rx="2.6" ry="1.2"/>'; break;
+      case 'demetrius':
+        inner = '<path class="sk-vine" d="M12 28c0-6 .5-12 2-17M12 22c-2.5-.3-4-1.8-4.4-4 2.6.2 4.2 1.7 4.4 4ZM13.5 16c2.4-.6 3.8-2.2 4-4.6-2.5.4-4 2-4 4.6Z"/>' +
+          '<path class="sk-crown" d="M8.6 9.4 9 5.9l1.55 1.55L12 4.9l1.45 2.55L15 5.9l.4 3.5Z"/>'; break;
+      case 'george':
+        inner = '<path class="sk-crown" d="M8.6 9.4 9 5.9l1.55 1.55L12 4.9l1.45 2.55L15 5.9l.4 3.5Z"/><circle class="sk-crown-gem" cx="12" cy="7.9" r=".62"/>' +
+          '<path class="sk-laurel" d="M7.2 23.6c1.4.7 3 1 4.8 1s3.4-.3 4.8-1M8.4 21.6c1.1.45 2.3.65 3.6.65s2.5-.2 3.6-.65M6.8 19.4c.9.4 1.9.6 2.9.6M14.3 19.4c-.9.4-1.9.6-2.9.6"/>'; break;
+      default: inner = '';
+    }
+    // L2 Sovereign pack: every perk skin without its own case shares the crown + laurel mark,
+    // so new kings render with original art instead of a blank pawn. The seat-colour base band stays.
+    if (!inner && typeof TOKEN_SKINS !== 'undefined' && TOKEN_SKINS) { var sk0 = TOKEN_SKINS.byId(id); if (sk0 && sk0.perk) inner = '<path class="sk-crown" d="M8.6 9.4 9 5.9l1.55 1.55L12 4.9l1.45 2.55L15 5.9l.4 3.5Z"/><circle class="sk-crown-gem" cx="12" cy="7.9" r=".62"/>' +
+      '<path class="sk-laurel" d="M7.2 23.6c1.4.7 3 1 4.8 1s3.4-.3 4.8-1M8.4 21.6c1.1.45 2.3.65 3.6.65s2.5-.2 3.6-.65"/>'; }
+    return '<defs>' + clip + '</defs><g class="sk sk-' + id + '" clip-path="url(#gem-clip-' + gid + ')">' + inner + '</g>' + band;
+  }
+  var TRAIL_N = { fire: 3, frost: 3, electric: 2, stars: 3, gold: 3, mythic: 3, 'default': 1 };
+  /** Short, light per-skin move trail at each hop landing (transform/opacity only; skipped under reduced motion). */
+  function trailFx(x, y, skinId, col, k) {
+    if (!fxOk() || !TOKEN_SKINS) return;
+    var sk = TOKEN_SKINS.byId(skinId) || TOKEN_SKINS.SKINS[0], type = sk.trail || 'default', n = lowFx() ? 1 : (TRAIL_N[type] || 1);
+    if (k === 1) SFX.swoosh();
+    for (var j = 0; j < n; j++) {
+      var e = fxEl('trail trail-' + type, x + (j - (n - 1) / 2) * CELL * 0.16, y + CELL * 0.18);
+      e.style.setProperty('--rc', col);
+      e.style.setProperty('--dy', (-CELL * (0.22 + j * 0.08)).toFixed(1) + 'px');
+      e.style.setProperty('--dx', ((j - (n - 1) / 2) * CELL * 0.08).toFixed(1) + 'px');
+      e.style.animationDelay = (j * 40) + 'ms';
+      setTimeout(function (el) { el.remove(); }.bind(null, e), 560);
+    }
+  }
+  /** Paint one tall pawn (board token or Vault preview): skin material + seat band + Token Evolution level. */
+  function tokenFace(el, s, i, col, skinId, evoLv) {
+        var tokNum = (i % 100) + 1;
         /* Tall classic Ludo pawn (vertical body + rounded head + wider base).
          * Original Crossfour crystal materials. Token Evolution kept. No third-party game artwork. */
-        var mat = TOKEN_MAT[s] || TOKEN_MAT[0];
-        var evoLv = evoLevelForSeat(s);
-        var evoMeta = TOKEN_EVOLUTION ? TOKEN_EVOLUTION.levelOf(evoLv) : { gloss: 1, glow: 1, particles: 0, badge: false, name: 'Basic' };
+                var mat = TOKEN_MAT[s] || TOKEN_MAT[0];
+        var smat = TOKEN_SKINS ? TOKEN_SKINS.material(skinId, col, mat, CORE_LIGHTS[s]) : null;
+                var evoMeta = TOKEN_EVOLUTION ? TOKEN_EVOLUTION.levelOf(evoLv) : { gloss: 1, glow: 1, particles: 0, badge: false, name: 'Basic' };
         var gid = s + '-' + i;
         var badgeHtml = evoMeta.badge
           ? '<span class="evo-badge" data-evo-badge="' + evoLv + '" title="' + evoMeta.name + '" aria-hidden="true">' + (evoLv >= 5 ? '★' : '✦') + '</span>'
@@ -757,12 +918,14 @@
           '</defs>' +
           '<ellipse class="gem-jugnu-glow" style="fill:url(#gem-jugnu-' + gid + ')" cx="12" cy="16" rx="11.4" ry="16.2"/>' +
           '<ellipse class="gem-pad" cx="12" cy="33.35" rx="10.2" ry="2.35"/>' +
-          '<ellipse class="gem-shadow" cx="12" cy="33.85" rx="8.6" ry="1.45"/>' +
+          '<radialGradient id="gem-cshadow-' + gid + '" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="#000" stop-opacity=".62"/><stop offset=".6" stop-color="#000" stop-opacity=".28"/><stop offset="1" stop-color="#000" stop-opacity="0"/></radialGradient>' +
+          '<ellipse class="gem-shadow" style="fill:url(#gem-cshadow-' + gid + ')" cx="12" cy="34" rx="10.4" ry="2.2"/>' +
           '<path class="gem-rim-outer" style="fill:url(#gem-metal-' + gid + ')" d="' + pawnOuter + '"/>' +
           '<path class="gem-rim" style="stroke:url(#gem-rim-lit-' + gid + ')" fill="none" d="' + pawnOuter + '"/>' +
           '<path class="gem-bevel" style="stroke:url(#gem-metal-' + gid + ')" fill="none" d="' + pawnBody + '"/>' +
           '<path class="gem-body" style="fill:url(#gem-body-' + gid + ')" d="' + pawnBody + '"/>' +
           '<path class="gem-sheen" style="fill:url(#gem-sheen-' + gid + ')" d="' + pawnBody + '"/>' +
+          skinLayers(skinId, gid, pawnBody) +
           '<ellipse class="gem-collar" style="fill:url(#gem-collar-' + gid + ')" cx="12" cy="13.35" rx="5.35" ry="1.55"/>' +
           '<ellipse class="gem-collar-lit" cx="12" cy="12.95" rx="4.55" ry=".85"/>' +
           '<ellipse class="gem-core" style="fill:url(#gem-core-' + gid + ')" cx="12" cy="7.35" rx="3.55" ry="3.7"/>' +
@@ -779,12 +942,25 @@
           '<path class="gem-frost-wash" d="' + pawnBody + '"/>' +
           '<path class="gem-frost-crack" d="m13.9 4.6-1.5 2.4 1.15 1.15-1.7 1.85.95 2-1.65 1.65"/>' +
           '</svg><i class="crown">' + ART.icon('crown', 16) + '</i>';
-        el.style.setProperty('--pc', col); el.style.setProperty('--pcl', mix(col, 'w', 0.55)); el.style.setProperty('--pcd', mix(col, 'b', 0.3)); el.style.setProperty('--pcdd', mix(col, 'b', 0.45)); el.style.setProperty('--pccore', CORE_LIGHTS[s]);
-        el.style.setProperty('--pcrim0', mat.rim0); el.style.setProperty('--pcrim1', mat.rim1); el.style.setProperty('--pcrim2', mat.rim2);
-        el.style.setProperty('--pcglassHi', mat.glassHi); el.style.setProperty('--pcglassMid', mat.glassMid); el.style.setProperty('--pcglassLo', mat.glassLo);
+        el.style.setProperty('--pc', col); el.style.setProperty('--pcl', mix(col, 'w', 0.55)); el.style.setProperty('--pcd', mix(col, 'b', 0.3)); el.style.setProperty('--pcdd', mix(col, 'b', 0.45)); el.style.setProperty('--pccore', smat ? smat.core : CORE_LIGHTS[s]);
+        var mm = smat || mat;
+        el.style.setProperty('--pcrim0', mm.rim0); el.style.setProperty('--pcrim1', mm.rim1); el.style.setProperty('--pcrim2', mm.rim2);
+        el.style.setProperty('--pcglassHi', mm.glassHi); el.style.setProperty('--pcglassMid', mm.glassMid); el.style.setProperty('--pcglassLo', mm.glassLo);
+        if (smat) { el.style.setProperty('--pcband', smat.band); el.style.setProperty('--pcbandhi', smat.bandHi); el.style.setProperty('--pcbandlo', smat.bandLo); el.style.setProperty('--pcneon', smat.neon); el.style.setProperty('--pcgem', smat.gem); }
+        el.dataset.skin = skinId;
         el.style.setProperty('--evo-gloss', String(evoMeta.gloss));
         el.style.setProperty('--evo-glow', String(evoMeta.glow));
         el.dataset.mat = mat.id; el.dataset.evo = String(evoLv);
+  }
+  function buildPieces() {
+    var box = $('pieces'); box.innerHTML = ''; pieceEls = [[], [], [], []];
+    if (!G) return;
+    for (var s = 0; s < 4; s++) {
+      if (!G.st.pieces[s]) continue;
+      var col = seatColor(s);
+      for (var i = 0; i < G.st.pieces[s].length; i++) {
+        var el = document.createElement('button'); el.type = 'button'; el.className = 'pc';
+        tokenFace(el, s, i, col, skinForSeat(s), evoLevelForSeat(s)); var tokNum = i + 1;
         el.style.setProperty('--jugnu-delay', ((s * 0.37 + i * 0.55) % 2.8).toFixed(2) + 's');
         el.dataset.seat = s; el.dataset.piece = i; el.dataset.num = String(tokNum);
         el.setAttribute('aria-label', NAMES[s] + ' token ' + tokNum);
@@ -825,7 +1001,7 @@
           c.x += off[0] * CELL; c.y += off[1] * CELL;
           /* front-most in a stack sits slightly above and higher z so clusters read clearly */
           c.y -= idx * CELL * 0.018;
-          sc *= 1 - idx * 0.012;
+          sc *= (n >= 3 ? 0.84 : 0.9) - idx * 0.012; /* v1.8.0: bigger tokens shrink a little when stacked so paths stay clear */
           el.style.zIndex = String((selected ? 12 : canMove ? 8 : 3) + idx);
         } else {
           el.style.zIndex = '';
@@ -838,6 +1014,8 @@
         el.classList.toggle('done', p === L.HOME);
         var shielded = L.isShielded(st, s, i), frozen = L.isFrozen(st, s, i), king = !!(st.lk && L.isKing(st, s, i));
         el.classList.toggle('shield', shielded); el.classList.toggle('is-shielded', shielded);
+        var vine = L.isVineShielded(st, s, i);
+        el.classList.toggle('vine', vine); el.classList.toggle('is-vine', vine);
         el.classList.toggle('frozen', frozen); el.classList.toggle('is-frozen', frozen);
         el.classList.toggle('king', king); el.classList.toggle('is-king', king);
         el.classList.toggle('sel', selected);
@@ -897,8 +1075,14 @@
     if (G && G.online && G.view != null && s !== G.view) return 1;
     return TOKEN_EVOLUTION.clampLevel(save.tokenEvo || 1);
   }
+  /** Token skin: local human seats only (online: own view only). AI / remote seats stay Classic so colours read the same for everyone. */
+  function skinForSeat(s) {
+    if (!TOKEN_SKINS || !isHuman(s)) return 'classic';
+    if (G && G.online && G.view != null && s !== G.view) return 'classic';
+    return TOKEN_SKINS.byId(save.tokenSkin) ? save.tokenSkin : 'classic';
+  }
   function nameOf(s) { var st = G.st; var named = st.seats[s] && st.seats[s].name; if (named) return named; if (st.seats[s].type === 'human' && humans(st).length === 1) return 'You'; return NAMES[s]; }
-  function levelOf(s) { var pl = G.st.seats[s]; if (pl.type === 'remote') return 'Online'; return pl.type === 'human' ? (humans(G.st).length === 1 ? 'Lv ' + L.levelFromXp(save.xp).level : 'P' + (humans(G.st).indexOf(s) + 1)) : LEVEL_NAMES[pl.level]; }
+  function levelOf(s) { var pl = G.st.seats[s]; if (pl.type === 'remote') return 'Online'; return pl.type === 'human' ? (humans(G.st).length === 1 ? 'Lv ' + L.levelFromXp(save.xp).level : 'P' + (humans(G.st).indexOf(s) + 1)) : LEVEL_NAMES[pl.level] + (AI_PERSONA[pl.level] ? ' · ' + AI_PERSONA[pl.level].name : ''); }
   function undoActive() { return !!(G && G.undo && G.undo.until > Date.now()); }
 
   var forced = [], forcedEvents = [], forcedMega = []; // test hooks
@@ -1009,6 +1193,34 @@
     if (lk.forceSix && st.turn === s) h += '<span class="pw-on">6!</span>';
     return h;
   }
+  function announceOfflineTurn(st) {
+    var region = $('offline-turn-announcement');
+    if (!region) return;
+    if (G.online) {
+      lastOfflineTurnAnnouncement = '';
+      if (region.textContent) region.textContent = '';
+      return;
+    }
+    if (busy) return;
+    var name = nameOf(st.turn), message;
+    if (st.phase === 'over') {
+      message = st.ranking.length ? 'Match over. ' + nameOf(st.ranking[0]) + ' wins.' : 'Match over.';
+    } else if (!isHuman(st.turn)) {
+      message = name + (st.phase === 'choose' ? ' is choosing.' : ' is playing.');
+    } else {
+      var who = name === 'You' ? 'Your turn.' : name + "'s turn.";
+      var action;
+      if (st.phase === 'choose') action = 'Make your choice.';
+      else if (st.phase === 'move') action = st.queue.length > 1 ? 'Choose a die result, then a token to move.' : 'Choose a token to move.';
+      else if (L.mustChoose(st)) action = 'Choose a die result.';
+      else if (st.queue.length || st.bonus || st.sixes || st.rollAgain) action = 'Roll again.';
+      else action = 'Roll the die.';
+      message = who + ' ' + action;
+    }
+    if (message === lastOfflineTurnAnnouncement) return;
+    lastOfflineTurnAnnouncement = message;
+    region.textContent = message;
+  }
   function render() {
     if (!G) return;
     var st = G.st, over = st.phase === 'over';
@@ -1078,6 +1290,7 @@
       else if (st.phase === 'move') hint = st.queue.length > 1 ? 'Pick a chip, then a token' : 'Pick a token';
     } else if (!over && !isHuman(s)) hint = NAMES[s] + ' is thinking…';
     $('hint').textContent = hint;
+    announceOfflineTurn(st);
     var u = $('btn-undo'), showU = save.settings.undo && humans(st).length > 0 && !over;
     u.classList.toggle('hidden', !showU);
     var act = undoActive();
@@ -1363,6 +1576,21 @@
     show('picker');
   }
 
+  function announceOfflineRoll(seat, result) {
+    var region = $('offline-roll-announcement'), formatter = window.OfflineRollAnnouncements;
+    if (!region || !formatter || !G || G.online || !isHuman(seat)) return;
+    var legalTokens = [];
+    (G.st.moves || []).forEach(function (move) {
+      if (move.seat === seat && legalTokens.indexOf(move.piece) < 0) legalTokens.push(move.piece);
+    });
+    var message = formatter.format({
+      actor: nameOf(seat), raw: result.raw, value: result.value, chosen: result.chosen,
+      doubled: result.doubled, forfeit: result.forfeit, next: result.next,
+      queue: G.st.turn === seat ? G.st.queue : [], legalTokenCount: legalTokens.length
+    });
+    if (message) region.textContent = message;
+  }
+
   function doRoll(chosen) {
     if (!G || busy || G.st.phase !== 'roll' || paused) return;
     if (G.online) {
@@ -1379,11 +1607,13 @@
     var snap = human && save.settings.undo ? L.clone(st) : null;
     G.undo = null;
     var r = L.roll(st, chosen != null ? chosen : forced.length ? forced.shift() : undefined);
-    if (human && r.raw === 6) save.stats.sixes++;
+    if (human && hasAI(st) && r.raw === 6) { save.stats.sixes++; dailyEvent('six', 1); }
+    if (!human && r.raw === 6) aiReact('six', st.turn);
     render(); persist();
     animateDice(s, r.raw, function () {
       busy = false;
       if (snap) { G.undo = { snap: snap, until: Date.now() + UNDO_MS, seat: s }; startUndoBar(); later(expireUndo, UNDO_MS + 30); }
+      announceOfflineRoll(s, r);
       if (r.doubled) { var pc = podEl(s), pr = pc.getBoundingClientRect(), br = $('board-wrap').getBoundingClientRect(); floatAt(pr.left + pr.width / 2 - br.left, slotOf(s) < 2 ? 8 : BS - 8, '×2 → ' + r.value); }
       if (r.forfeit) {
         SFX.forfeit(); haptic('warn');
@@ -1433,10 +1663,37 @@
 
   // ---------------- effects (WebView-safe: transform/opacity; respects reduced motion) ----------------
   function fxOk() { return !prefersReducedMotion(); }
-  function fxEl(cls, x, y) { var e = document.createElement('i'); e.className = cls; e.style.left = x + 'px'; e.style.top = y + 'px'; $('fx').appendChild(e); return e; }
+  /* v1.8.9 low-end devices: fewer particles + no backdrop blur (cheap on WebView). Auto from CPU/RAM hints, or Settings › Fast animations. */
+  var LOW_END = (function () { try { var n = navigator; return (n.hardwareConcurrency && n.hardwareConcurrency <= 4) || (n.deviceMemory && n.deviceMemory <= 2); } catch (e) { return false; } })();
+  function lowFx() { return LOW_END || !!(save && save.settings && save.settings.fast); }
+  document.body.classList.toggle('lowfx', LOW_END);
+  /* v1.9.1 effect budget: cap live particles (48, or 20 on low-end/fast) so a capture during a long move can't flood the layer.
+   * Over budget, a detached element is returned: callers still style and remove it, but it never reaches layout or paint. */
+  var fxLayer = null;
+  function fxBudget() { return lowFx() ? 20 : 48; }
+  function fxEl(cls, x, y, essential) {
+    var e = document.createElement('i'); e.className = cls;
+    e.style.cssText = 'left:' + (+x).toFixed(1) + 'px;top:' + (+y).toFixed(1) + 'px';
+    if (!fxLayer || !fxLayer.isConnected) fxLayer = $('fx');
+    if (essential || fxLayer.childElementCount < fxBudget()) fxLayer.appendChild(e);
+    return e;
+  }
+  /** v1.9.2: per-square landing ripple, same frame as the step and with no forced layout. Swapping between two classes whose
+   * animations have different names makes the browser restart the ripple immediately. The old remove/reflow/add pattern forced a layout. */
+  function landRipple(el) {
+    if (!el) return;
+    var b = el.classList.contains('land') && !el.classList.contains('land-b');
+    el.classList.add('land'); el.classList.toggle('land-b', b);
+  }
+  /** Restart a CSS animation class without forcing a synchronous layout (no offsetWidth read). */
+  function restartClass(el, cls, ms) {
+    if (!el) return;
+    el.classList.remove(cls);
+    requestAnimationFrame(function () { el.classList.add(cls); if (ms) setTimeout(function () { el.classList.remove(cls); }, ms); });
+  }
   function burst(x, y, col, n) {
     if (!fxOk()) return;
-    n = Math.min(n || 12, 22);
+    n = Math.min(n || 12, 22); if (lowFx()) n = Math.ceil(n / 2);
     for (var k = 0; k < n; k++) {
       var e = fxEl('burst', x, y), a = k / n * Math.PI * 2 + Math.random() * 0.35, d = CELL * (0.9 + Math.random() * 1.35);
       e.style.background = col; e.style.setProperty('--dx', (Math.cos(a) * d).toFixed(1) + 'px'); e.style.setProperty('--dy', (Math.sin(a) * d).toFixed(1) + 'px');
@@ -1456,13 +1713,13 @@
   }
   function bolt(x, y) { if (!fxOk()) return; var e = fxEl('bolt', x, y); e.innerHTML = ART.icon('zap', 40); setTimeout(function () { e.remove(); }, 700); }
   function iconPop(x, y, id, cls) { if (!fxOk()) return; var e = fxEl('iconpop ' + (cls || ''), x, y); e.innerHTML = ART.icon(id, 30); setTimeout(function () { e.remove(); }, 900); }
-  function shake() { if (!fxOk()) return; var w = $('board-wrap'); w.classList.remove('shake'); void w.offsetWidth; w.classList.add('shake'); }
+  function shake() { if (!fxOk()) return; restartClass($('board-wrap'), 'shake'); }
   /** Stronger kill/capture FX (~0.5–0.8s): impact shockwave + settle glow; transform/opacity only. */
   function killBurst(x, y, attackerCol, victimCol) {
     if (!fxOk()) return;
     burst(x, y, victimCol || attackerCol, 26);
     burst(x, y, attackerCol, 16);
-    for (var i = 0; i < 12; i++) {
+    for (var i = 0, nd = lowFx() ? 6 : 12; i < nd; i++) {
       var drop = fxEl('burst burst-splash', x, y), a = i / 12 * Math.PI * 2 + 0.15, d = CELL * (0.75 + (i % 4) * 0.32);
       drop.style.background = i % 2 ? attackerCol : (victimCol || attackerCol);
       drop.style.setProperty('--dx', (Math.cos(a) * d).toFixed(1) + 'px');
@@ -1548,8 +1805,8 @@
   /** Tiny hop sparkles at each step landing. Extra particles scale with Token Evolution. */
   function hopStepFx(x, y, col, evoParticles) {
     if (!fxOk()) return;
-    var extra = Math.max(0, Math.min(5, evoParticles | 0));
-    var n = 3 + extra;
+    var extra = lowFx() ? 0 : Math.max(0, Math.min(5, evoParticles | 0));
+    var n = (lowFx() ? 2 : 3) + extra;
     for (var k = 0; k < n; k++) {
       var sp = fxEl('hop-spark' + (extra ? ' evo-spark' : ''), x, y);
       var a = -Math.PI / 2 + (k - (n - 1) / 2) * (0.55 + extra * 0.04);
@@ -1624,7 +1881,7 @@
       settled = true;
       delete moving[id];
       if (activeMotions[id] === entry) delete activeMotions[id];
-      if (el) { el.classList.remove('hop'); if (clearEffects) el.classList.remove('land'); }
+      if (el) { el.classList.remove('hop'); if (clearEffects) el.classList.remove('land', 'land-b'); }
     }
     function complete() {
       if (settled) return;
@@ -1639,13 +1896,14 @@
         onStep: function (k) {
           piecePos[id] = points[k];
           if (!prefersReducedMotion()) {
-            el.classList.remove('land'); void el.offsetWidth; el.classList.add('land');
+            landRipple(el);
+            trailFx(points[k].x, points[k].y, skinForSeat(s), seatColor(s), k);
             hopStepFx(points[k].x, points[k].y, seatColor(s), evoLevelForSeat(s) > 1 && TOKEN_EVOLUTION ? TOKEN_EVOLUTION.levelOf(evoLevelForSeat(s)).particles : 0);
             if (from < 0 && k === 0) yardExitFx(s, points[k]);
             var stepPos = path[k];
             if (stepPos >= L.COL0 && stepPos < L.HOME) homeLaneFx(points[k].x, points[k].y, seatColor(s), false);
           }
-          if (from < 0 && k === 0) SFX.leave(); else SFX.step(k);
+          if (from < 0 && k === 0) SFX.leave(); else { SFX.step(k); SFX.stepClick(k); }
           if (SFX.crystal) SFX.crystal(k);
         },
         onComplete: complete,
@@ -1664,11 +1922,65 @@
     el.style.transition = 'transform .5s cubic-bezier(.3,.7,.3,1), opacity .25s'; placeToken(seat, piece, -1);
     setTimeout(function () { el.style.transition = ''; }, 600);
   }
+  /** v1.8.0 capture: impact + shockwave + victim pop/vanish + attacker bounce + reward sparkle. Purely visual (<=0.75s), game logic never waits on it. */
+  function captureImpactFx(s, caps, at) {
+    if (!fxOk() || !at) return;
+    var col = seatColor(s);
+    var hit = fxEl('cap-impact', at.x, at.y, true); hit.style.setProperty('--rc', col); setTimeout(function () { hit.remove(); }, 520);
+    var wave = fxEl('cap-wave', at.x, at.y, true); wave.style.setProperty('--rc', col); setTimeout(function () { wave.remove(); }, 640);
+    captureImpactFeedback();
+    caps.forEach(function (cp, n) {
+      var ghost = fxEl('cap-pop', at.x + (n - (caps.length - 1) / 2) * CELL * 0.22, at.y); ghost.style.setProperty('--rc', seatColor(cp.seat)); setTimeout(function () { ghost.remove(); }, 520);
+    });
+    var me = G && G.lastMove ? pieceEls[G.lastMove.seat] && pieceEls[G.lastMove.seat][G.lastMove.piece] : null;
+    if (me && G.lastMove.seat === s) restartClass(me, 'cap-bounce', 620);
+    for (var k = 0; k < 6; k++) {
+      var sp = fxEl('cap-spark', at.x, at.y - CELL * 0.35), a = -Math.PI / 2 + (k - 2.5) * 0.42;
+      sp.style.setProperty('--dx', (Math.cos(a) * CELL * 0.62).toFixed(1) + 'px'); sp.style.setProperty('--dy', (Math.sin(a) * CELL * 0.62).toFixed(1) + 'px');
+      sp.style.animationDelay = (220 + k * 25) + 'ms';
+      setTimeout(function (el) { el.remove(); }.bind(null, sp), 760);
+    }
+  }
+  /** v1.8.1: one short (~34ms) vibration + thud exactly when the shockwave spawns. Fires once per capture. */
+  var impactFedAt = 0;
+  function captureImpactFeedback() {
+    var now = Date.now(); if (now - impactFedAt < 120) return; impactFedAt = now;
+    haptic('impact'); SFX.captureThud();
+  }
   function captureFx(s, caps, at) {
+    captureImpactFx(s, caps, at);
     caps.forEach(function (cp) { killBurst(at.x, at.y, seatColor(s), seatColor(cp.seat)); sendToBase(cp.seat, cp.piece); });
     floatAt(at.x, at.y - CELL * 0.6, caps.length > 1 ? 'Captures!' : 'Captured!', 'float-kill');
     shake();
-    SFX.capture(); haptic('heavy');
+    SFX.capture(); if (!fxOk()) captureImpactFeedback();
+  }
+
+  var offlineMoveAnnouncementTimer = null;
+  function clearOfflineMoveAnnouncement() {
+    if (offlineMoveAnnouncementTimer != null) clearTimeout(offlineMoveAnnouncementTimer);
+    offlineMoveAnnouncementTimer = null;
+    var region = $('offline-move-announcement');
+    if (region) region.textContent = '';
+  }
+  function announceOfflineMove(seat, piece, result) {
+    var region = $('offline-move-announcement'), formatter = window.OfflineMoveAnnouncements;
+    if (!region || !formatter || !G || G.online || !result) return;
+    var position = G.st.pieces[seat] && G.st.pieces[seat][piece];
+    var destination = position === L.HOME ? 'home' : position < 0 ? 'base' : position >= L.COL0 ? 'home-lane' : 'track';
+    var captures = (result.captures || []).map(function (capture) { return { actor: nameOf(capture.seat), piece: capture.piece }; });
+    var message = formatter.format({
+      actor: nameOf(seat), piece: piece, fromBase: result.from < 0, destination: destination,
+      spaces: result.path && result.path.length, captures: captures,
+      finished: !!result.finishedPlayer, event: !!result.event
+    });
+    if (!message) return;
+    if (offlineMoveAnnouncementTimer != null) clearTimeout(offlineMoveAnnouncementTimer);
+    region.textContent = '';
+    var match = G;
+    offlineMoveAnnouncementTimer = window.setTimeout(function () {
+      offlineMoveAnnouncementTimer = null;
+      if (G === match && !G.online) region.textContent = message;
+    }, 60);
   }
 
   function doMove(piece, v, keyboard) {
@@ -1684,7 +1996,10 @@
     if (!st.moves.some(function (m) { return m.piece === piece && (v == null || m.v === v); })) return;
     busy = true; G.actor = s; clearHighlights(); closeUndo(); stopTimer(); stopAutoRollTimer(false); stopMoveDecide(false); hideDiePick(); hide('chat');
     var res = L.move(st, piece, v, forcedEvents.length ? forcedEvents.shift() : undefined);
-    if (human) { save.stats.captures += res.captures.length; if (res.finish) save.stats.home++; if (res.event) save.stats.events++; }
+    var ranked = human && hasAI(st); // v1.8.9: all-human tables don't feed milestones
+    if (ranked && TOKEN_SKINS && res.captures.length) TOKEN_SKINS.recordKills(save, res.captures.length);
+    if (ranked) { if (res.captures.length) dailyEvent('capture', res.captures.length); if (res.arrowJump) dailyEvent('arrow', 1); if (res.finish) dailyEvent('home', 1); }
+    if (ranked) { save.stats.captures += res.captures.length; if (res.finish) save.stats.home++; if (res.event) save.stats.events++; }
     G.sel = null;
     G.lastMove = { seat: s, piece: piece, cells: res.path.map(function (pp) { return L.cellOf(s, pp, piece); }) };
     render(); persist();
@@ -1707,9 +2022,11 @@
         SFX.home(); haptic('success'); if (!human) aiReact('home', s);
       }
       if (res.stride) floatAt(c.x, c.y + CELL * 0.7, 'King +1');
+      if (res.perk) { toast(res.perk.banner, 2000); SFX.perk(); if (res.perk.sprint && res.perk.sprint.length) floatAt(c.x, c.y + CELL * 0.7, 'Sprint +2'); }
       if (res.kingCaptured) { pause = Math.max(pause, 900); toast(nameOf(s) + ' toppled a King! +2 Lucky Charge', 1600); later(function () { SFX.mega(); }, 300); }
       if (res.crowned) { pause = Math.max(pause, 900); later(function () { crownFx(res.crowned); }, res.captures.length ? 420 : 0); }
       var done = function () {
+        announceOfflineMove(s, piece, res);
         if (human && tutorial.active && !tutorial.intro) tutorial.firstMove = true;
         layoutPieces(); busy = false; G.actor = null;
         if (human && !res.over && st.turn === s && st.phase === 'roll') toast(st.boost[s] === 'choose' ? 'Pick a number for your next roll' : 'Bonus roll!', 1000);
@@ -1923,6 +2240,22 @@
   function say(seat, item) { if (!item) return; if (item.charAt(0) === ':') bubble(seat, ART.emote(item.slice(1), 38), true); else bubble(seat, item.replace(/</g, '&lt;')); }
   function pickOne(a) { return a[Math.floor(Math.random() * a.length)]; }
   /** Computer players react now and then (rate-limited; can be switched off in Settings). */
+  /* v1.9.2 computer personalities: each difficulty has its own name and voice (original, 13+ friendly). */
+  var AI_PERSONA = {
+    easy: { name: 'Pip', blurb: 'cheerful rookie',
+      capture: ['Oh! Did I do that?', 'Sorry, sorry!', ':smile', 'Lucky me!'], captured: ['Aww…', ':sad', 'I liked that spot!', 'Oops!'],
+      home: ['I made it home!', ':love', 'Yay!'], six: ['A six! A six!', ':wow'], forfeit: ['Three sixes? Is that bad?', ':think'],
+      win: ['I won?! Wow!', ':love', 'Best game ever!'], lose: ['That was fun anyway!', ':smile'] },
+    medium: { name: 'Sable', blurb: 'calm planner',
+      capture: ['Right on schedule.', ':cool', 'Nothing personal.'], captured: ['Noted.', ':think', 'I will remember that.'],
+      home: ['One safely home.', ':cool'], six: ['Good, options.', ':think'], forfeit: ['The dice disagree today.', ':think'],
+      win: ['Well played, all of you.', ':cool'], lose: ['Good game. Next time.', ':smile'] },
+    hard: { name: 'Vex', blurb: 'fierce rival',
+      capture: ['Back to base!', ':laugh', 'Too slow!', 'Mine now.'], captured: ['You will pay for that.', ':angry', 'Lucky roll.'],
+      home: ['Unstoppable.', ':cool', 'Catch me if you can.'], six: ['Here I come.', ':cool'], forfeit: ['…that never happened.', ':angry'],
+      win: ['As expected.', ':cool', 'Better luck next time!'], lose: ['Rematch. Now.', ':angry', 'Fine. Well played.'] }
+  };
+  function personaOf(seat) { var x = G && G.st.seats[seat]; return x && x.type === 'ai' ? AI_PERSONA[x.level] || AI_PERSONA.medium : null; }
   function aiReact(kind, s, caps) {
     if (!G || !save.settings.chat) return;
     var now = Date.now(), st = G.st;
@@ -1930,12 +2263,17 @@
       if (!st.seats[seat] || st.seats[seat].type !== 'ai' || now - lastChat[seat] < 6000 || Math.random() > chance) return;
       lastChat[seat] = now; setTimeout(function () { if (G) say(seat, pickOne(list)); }, 350);
     }
+    function lines(seat, k, fallback) { var p = personaOf(seat); return p && p[k] ? p[k] : fallback; }
     if (kind === 'capture') {
-      speak(s, ['Gotcha!', ':laugh', ':cool', 'Sorry!', ':smile'], 0.55);
-      (caps || []).forEach(function (c) { speak(c.seat, [':angry', ':sad', 'Not again…', 'Oops!', ':wow'], 0.5); });
-    } else if (kind === 'home') speak(s, ["Let's go!", ':cool', ':love'], 0.3);
-    else if (kind === 'forfeit') speak(s, [':sad', 'Oops!', ':think'], 0.5);
-    else if (kind === 'win') speak(s, ['Well played!', ':cool', ':smile'], 0.9);
+      speak(s, lines(s, 'capture', ['Gotcha!', ':laugh', ':cool', 'Sorry!', ':smile']), 0.55);
+      (caps || []).forEach(function (c) { speak(c.seat, lines(c.seat, 'captured', [':angry', ':sad', 'Not again…', 'Oops!', ':wow']), 0.5); });
+    } else if (kind === 'home') speak(s, lines(s, 'home', ["Let's go!", ':cool', ':love']), 0.3);
+    else if (kind === 'six') speak(s, lines(s, 'six', [':wow']), 0.18);
+    else if (kind === 'forfeit') speak(s, lines(s, 'forfeit', [':sad', 'Oops!', ':think']), 0.5);
+    else if (kind === 'win') {
+      speak(s, lines(s, 'win', ['Well played!', ':cool', ':smile']), 0.9);
+      st.players.forEach(function (x) { if (x !== s) speak(x, lines(x, 'lose', [':smile']), 0.35); });
+    } else if (kind === 'lose') st.players.forEach(function (x) { if (x !== s) speak(x, lines(x, 'lose', ['Well played!', ':smile']), 0.6); });
     else if (kind === 'reply') {
       var ais = st.players.filter(function (x) { return st.seats[x].type === 'ai'; }); if (!ais.length) return;
       var map = { 'Good luck!': ['Good luck!', ':smile'], 'Nice move!': [':cool', 'Thanks!'], 'Oops!': [':laugh', ':think'], 'So close!': [':wow', 'So close!'], 'Well played!': ['Well played!', ':smile'], "Let's go!": [':cool', "Let's go!"], 'Not again…': [':laugh', ':sad'], 'Your turn!': [':think', 'Hmm…'] };
@@ -1956,13 +2294,24 @@
   }
 
   // ---------------- match lifecycle ----------------
-  function startMatch(seats, mode, offerTutorial) {
+  function startMatch(seats, mode, offerTutorial, entryFee, championshipStage) {
     cancelFlow(); stopCelebration();
+    clearOfflineMoveAnnouncement();
+    lastOfflineTurnAnnouncement = '';
+    entryFee = [0, 50, 100, 500].indexOf(Number(entryFee)) >= 0 ? Number(entryFee) : 0;
+    var humanSeats = seats.filter(function (seat) { return seat && seat.type === 'human'; }).length;
+    var stakePaid = championshipStage == null ? entryFee * humanSeats : 0;
+    if (stakePaid > save.coins) { toast('Not enough local coins for the entry fee.', 2200); showHome(); return false; }
+    var balanceBefore = save.coins; save.coins -= stakePaid;
     tutorial.active = offerTutorial === true && mode === 'classic' && !tutorialSeen();
     tutorial.intro = tutorial.active; tutorial.firstMove = false;
-    var st = L.newGame(seats, save.rules, (Date.now() ^ Math.floor(Math.random() * 1e9)) >>> 0, mode);
-    G = { st: st, seats: seats, mode: st.mode, view: viewOf(st), undoLeft: FREE_UNDOS, undo: null, sel: null, coins: 0, xp: 0, doubled: false, counted: false, started: Date.now() };
-    save.game = G; persist();
+    // Sovereign perks are opt-in via the equipped token skin (Classic has none). Human seats share the local save's skin.
+    var perks = seats.map(function (s) { return s && s.type === 'human' && TOKEN_SKINS ? ((TOKEN_SKINS.byId(save.tokenSkin) || {}).perk || null) : null; });
+    var st = L.newGame(seats, save.rules, (Date.now() ^ Math.floor(Math.random() * 1e9)) >>> 0, mode, perks);
+    G = { st: st, seats: seats, mode: st.mode, view: viewOf(st), undoLeft: FREE_UNDOS, undo: null, sel: null, coins: 0, xp: 0, doubled: false, counted: false, started: Date.now(), entryFee: entryFee, stakePaid: stakePaid, stakeSettled: false, championshipStage: championshipStage == null ? null : championshipStage, tally: window.MatchSummary ? window.MatchSummary.blank() : null };
+    save.game = G;
+    if (!persist()) { save.coins = balanceBefore; G = null; save.game = null; return false; }
+    setCoins();
     spins = [0, 0, 0, 0];
     showGame();
     if (tutorial.intro) $('tutorial-start').focus(); else focusTurnControl();
@@ -1979,30 +2328,68 @@
       } else hs.forEach(function (s) { best = Math.min(best, st.ranking.indexOf(s) + 1); });
       G.moves = st.moveCount || 0; G.elapsed = Math.max(0, Date.now() - (G.started || Date.now()));
       var ai = st.players.filter(function (s) { return st.seats[s].type === 'ai'; }).map(function (s) { return st.seats[s].level; });
-      G.place = best; G.coins = L.coinsFor(best, st.players.length, ai, st.mode); G.xp = L.xpFor(best, st.players.length);
+      G.place = best;
+      // v1.8.9 fair Pass & Play: an all-human table (one phone, no computer seats) is a friendly game. It pays a small flat XP only,
+      // no coins, and doesn't count toward wins, skin milestones, mastery or the Daily challenge, so one player can't farm by playing every seat.
+      G.practice = !ai.length;
+      G.coins = G.practice ? 0 : L.coinsFor(best, st.players.length, ai, st.mode); G.xp = G.practice ? 10 : L.xpFor(best, st.players.length);
+      // Sovereign perk: a George III capture anywhere in the match doubles the match coin award (cosmetic coins only).
+      if (!G.practice && humans(st).some(function (s) { return L.coinMultiplier(st, s) === 2; })) { G.coins *= 2; G.perkDoubled = true; }
+      // L2 flat perk bonuses (Rostom +50, Levan +25, David IV +50/capture): match-end coins, never cash.
+      if (!G.practice) { var pb = humans(st).reduce(function (a, s) { return a + L.perkBonusTotal(st, s); }, 0); if (pb > 0) { G.coins += pb; G.perkBonus = pb; } }
       save.coins += G.coins; save.xp += G.xp;
+      G.stakePayout = 0;
+      if (G.entryFee > 0 && !G.stakeSettled) {
+        if (best === 1) { G.stakePayout = G.entryFee * st.players.length; save.coins += G.stakePayout; }
+        G.stakeSettled = true;
+      }
+      var previousLevel = L.levelFromXp(save.xp - G.xp).level;
+      if (G.championshipStage != null && Championship && save.championship && save.championship.status === 'active' && save.championship.stage === G.championshipStage) {
+        var tournamentResult = Championship.record(save.championship, best === 1, Date.now());
+        if (tournamentResult.ok) {
+          save.championship = tournamentResult.tournament;
+          G.championshipResult = best === 1 ? (tournamentResult.completed ? 'champion' : 'advanced') : 'eliminated';
+          if (tournamentResult.completed) {
+            G.tournamentPayout = tournamentResult.jackpot; save.coins += tournamentResult.jackpot; save.flags.championshipCrown = true;
+          }
+        }
+      }
+      save.history = [{ at: Date.now(), mode: st.mode, place: Math.max(1, Math.min(4, best)), players: st.players.length, coins: G.coins + (G.stakePayout || 0) + (G.tournamentPayout || 0), xp: G.xp,
+        practice: !!G.practice, vsAi: ai.length > 0, champ: G.championshipStage != null }].concat(normalizeHistory(save.history)).slice(0, HISTORY_MAX);
       var S = save.stats; S.played++;
-      if (best === 1) { S.won++; S.streak = safeCounter(S.streak, 0) + 1; } else S.streak = 0;
+      if (G.practice) { /* friendly table: wins/streak untouched */ } else if (best === 1) { S.won++; S.streak = safeCounter(S.streak, 0) + 1; } else S.streak = 0;
       if (ai.length) { var top = ai.indexOf('hard') >= 0 ? 'hard' : ai.indexOf('medium') >= 0 ? 'medium' : 'easy'; S.vs[top][0]++; if (best === 1) S.vs[top][1]++; } else S.pass++;
-      if (st.mode === 'mystery') { S.mystery[0]++; if (best === 1) S.mystery[1]++; }
-      if (st.mode === 'lucky') { S.lucky[0]++; if (best === 1) S.lucky[1]++; }
-      ['quick', 'team', 'arrow', 'friendly'].forEach(function (m) { if (st.mode === m) { S[m][0]++; if (best === 1) S[m][1]++; } });
-      if (st.players.length === 2) { S.duel[0]++; if (best === 1) S.duel[1]++; } else if (st.players.length === 4) { S.four[0]++; if (best === 1) S.four[1]++; }
+      var rankedWin = best === 1 && !G.practice; // v1.9.1: practice wins don't feed per-mode win records either
+      if (st.mode === 'mystery') { S.mystery[0]++; if (rankedWin) S.mystery[1]++; }
+      if (st.mode === 'lucky') { S.lucky[0]++; if (rankedWin) S.lucky[1]++; }
+      ['quick', 'team', 'arrow', 'friendly'].forEach(function (m) { if (st.mode === m) { S[m][0]++; if (rankedWin) S[m][1]++; } });
+      if (st.players.length === 2) { S.duel[0]++; if (rankedWin) S.duel[1]++; } else if (st.players.length === 4) { S.four[0]++; if (rankedWin) S.four[1]++; }
       var previousBoards = save.owned.boards.slice(), previousDice = save.owned.dice.slice();
       var previousEvoU = save.tokenEvoUnlocked, previousEvo = save.tokenEvo;
+      var previousSkinsOwned = (save.tokenSkinsOwned || []).slice(), previousSkinStats = JSON.parse(JSON.stringify(save.tokenSkinStats || {}));
       var newlyUnlocked = window.SkinShop.collectEligible(save, SK);
       var evoGranted = TOKEN_EVOLUTION ? TOKEN_EVOLUTION.collectEligible(save) : [];
+      var masteryBefore = TOKEN_SKINS ? TOKEN_SKINS.mastery(TOKEN_SKINS.state(save.tokenSkin, save).stats).stars : 0;
+      if (TOKEN_SKINS && !G.practice) TOKEN_SKINS.recordMatch(save, best === 1);
+      var skinGranted = TOKEN_SKINS ? TOKEN_SKINS.collectEligible(save) : [];
+      if (hs.length && !G.practice) { dailyEvent('play', 1); if (best === 1) dailyEvent('win', 1); }
+      if (ProgressionRewards) ProgressionRewards.collect(save, previousLevel, L.levelFromXp(save.xp).level, function () { return true; });
       gate.matchCompleted();
+      G.unlocks = [].concat(newlyUnlocked.map(function (x) { return /dice/i.test(x.name) ? x.name : x.name + ' board'; }), evoGranted.map(function (x) { return 'Lv' + x.level + ' ' + x.name; }), skinGranted.map(function (x) { return x.name + ' skin'; }));
+      if (TOKEN_SKINS) { var mAfter = TOKEN_SKINS.mastery(TOKEN_SKINS.state(save.tokenSkin, save).stats); if (mAfter.stars > masteryBefore) G.unlocks.push(TOKEN_SKINS.byId(save.tokenSkin).name + ' ' + mAfter.name + ' Mastery'); }
       if (!persist()) {
+        G.unlocks = [];
         save.owned.boards = previousBoards; save.owned.dice = previousDice;
         save.tokenEvoUnlocked = previousEvoU; save.tokenEvo = previousEvo;
+        save.tokenSkinsOwned = previousSkinsOwned; save.tokenSkinStats = previousSkinStats;
       } else {
         var notes = [];
         if (newlyUnlocked.length) notes.push('Achievement unlocked: ' + newlyUnlocked.map(function (x) { return x.name; }).join(', '));
         if (evoGranted.length) notes.push('Token Evolution: ' + evoGranted.map(function (x) { return 'Lv' + x.level + ' ' + x.name; }).join(', '));
-        if (notes.length) toast(notes.join(' · '), 3200);
+        if (skinGranted.length) notes.push('Token Vault: ' + skinGranted.map(function (x) { return x.name; }).join(', ') + ' unlocked');
+        if (notes.length) SFX.unlockChime(); // v1.8.2: unlocks are listed on the result card instead of a toast
       }
-      if (!isHuman(st.ranking[0])) aiReact('win', st.ranking[0]);
+      if (!isHuman(st.ranking[0])) aiReact('win', st.ranking[0]); else aiReact('lose', st.ranking[0]);
       if (gate.canShow(Date.now())) Ads.prepareInterstitial();
     }
     showResult();
@@ -2030,9 +2417,12 @@
     var C = window.CamelCelebration;
     if (!C || !G || seat == null || !G.st.seats[seat]) return;
     var pod = podEl(seat);
+    // v1.8.5: with the result card open, walk to the winner's row on the card (top) so the camel never covers the buttons.
+    var row = isOpen('result') ? document.querySelector('#r-rank .rank-row.winner') : null;
+    if (row) pod = row;
     if (!pod) return;
     try {
-      C.play({ target: pod, anchor: pod.querySelector('.avatar') || pod, color: seatColor(seat), seat: seat, reduced: prefersReducedMotion() });
+      C.play({ target: pod, anchor: pod.querySelector('.avatar') || pod.querySelector('.pdot') || pod, color: seatColor(seat), seat: seat, reduced: prefersReducedMotion() });
     } catch (error) {
       if (window.console && console.warn) console.warn('Win celebration skipped.', error);
     }
@@ -2044,31 +2434,72 @@
     var teamWin = st.mode === 'team', tName = function (seat) { return L.teamOf(seat) ? 'Jade & Cobalt' : 'Coral & Saffron'; };
     $('r-title').textContent = teamWin ? (tName(winner) + ' win') : single ? (G.place === 1 ? 'You win!' : ['', '', '2nd place', '3rd place', '4th place'][G.place] || 'Match over') : NAMES[winner] + ' wins!';
     var MODE_KICK = { mystery: 'MYSTERY TILES · ', lucky: 'LUCKY CHAOS LUDO · ', quick: 'QUICK LUDO · ', team: 'TEAM LUDO · ', arrow: 'Arrow Ludo: 1 token starts on the board. Jump +4 only if the die move ends on an arrow — passing over is normal Ludo.', friendly: 'FRIENDLY · ' };
-    $('r-kicker').textContent = (MODE_KICK[st.mode] || '') + (hasAI(st) ? 'VS COMPUTER' : 'PASS & PLAY');
+    $('r-kicker').textContent = (G.championshipStage != null ? Championship.label(G.championshipStage).toUpperCase() + ' · CHAMPIONSHIP · ' : '') + (MODE_KICK[st.mode] || '') + (hasAI(st) ? 'VS COMPUTER' : 'PASS & PLAY');
     var sec = Math.round((G.elapsed || 0) / 1000), mm = Math.floor(sec / 60), ss = sec % 60;
     $('r-meta').textContent = (G.moves || 0) + ' moves · ' + mm + ':' + (ss < 10 ? '0' : '') + ss;
     $('r-rank').innerHTML = st.ranking.map(function (s, k) {
       return '<li class="rank-row ' + (isHuman(s) ? 'me ' : '') + (k === 0 ? 'winner' : '') + '" style="--winner-color:' + seatColor(s) + ';--rank-delay:' + (k * 90) + 'ms"><span class="medal m' + (k + 1) + '">' + (k + 1) + '</span><span class="pdot" style="background:' + seatColor(s) + '"></span>' + nameOf(s) +
-        '<small>' + levelOf(s) + (st.seats[s].type === 'ai' ? ' AI' : '') + ' · ' + st.pieces[s].filter(function (p) { return p === L.HOME; }).length + '/' + (st.nPieces || 4) + ' home</small></li>';
+        '<small>' + (st.seats[s].type === 'ai' && AI_PERSONA[st.seats[s].level] ? LEVEL_NAMES[st.seats[s].level] + ' AI · ' + AI_PERSONA[st.seats[s].level].name : levelOf(s) + (st.seats[s].type === 'ai' ? ' AI' : '')) + ' · ' + st.pieces[s].filter(function (p) { return p === L.HOME; }).length + '/' + (st.nPieces || 4) + ' home</small></li>';
     }).join('');
     $('r-coins').textContent = '+' + (G.coins * (G.doubled ? 2 : 1));
     $('r-xp').textContent = '+' + G.xp;
+    var wager = $('r-wager');
+    if (G.entryFee > 0) {
+      wager.textContent = G.stakePayout > 0 ? 'Entry fee ' + G.stakePaid.toLocaleString('en-US') + ' · pool won +' + G.stakePayout.toLocaleString('en-US') + ' coins' : 'Entry fee ' + G.stakePaid.toLocaleString('en-US') + ' · no pool payout this match';
+      wager.classList.remove('hidden');
+    } else wager.classList.add('hidden');
+    var champ = $('r-championship'), champState = save.championship, canAdvance = G.championshipStage != null && champState && champState.status === 'active' && champState.stage === G.championshipStage + 1;
+    if (G.championshipStage != null && champState) {
+      if (champState.status === 'champion') champ.textContent = 'CHAMPION! +' + (G.tournamentPayout || champState.jackpot).toLocaleString('en-US') + ' jackpot coins · exclusive Champion Crown unlocked.';
+      else if (canAdvance) champ.textContent = Championship.label(G.championshipStage) + ' won · next up: ' + Championship.label(champState.stage) + ' · jackpot ' + champState.jackpot.toLocaleString('en-US') + ' coins.';
+      else champ.textContent = 'Eliminated in the ' + Championship.label(G.championshipStage) + '. The championship entry fee is not refundable.';
+      champ.classList.remove('hidden');
+    } else champ.classList.add('hidden');
+    $('btn-r-again').classList.toggle('hidden', G.championshipStage != null && !canAdvance);
+    $('btn-r-again').textContent = canAdvance ? 'Continue · ' + Championship.label(champState.stage) : 'Play again';
     var lv = L.levelFromXp(save.xp); $('r-lvl').textContent = 'Level ' + lv.level; $('r-lvl-fill').style.width = Math.round(lv.into / lv.need * 100) + '%';
     $('btn-r-double').classList.toggle('hidden', !G.coins || G.doubled);
+    renderSummary();
+    var pn = $('r-practice'); if (pn) pn.classList.toggle('hidden', !G.practice);
     if (entering) { if (G.place === 1 || !single) SFX.win(); else SFX.lose(); haptic(G.place === 1 ? 'success' : 'light'); }
     render(); setCoins(); setLevel(); show('result');
+    if (entering) $('r-title').focus({ preventScroll: true }); // v1.8.7 (#111)
     if (entering) { spotlightWinner(winner); celebrateWin(winner); }
+    if (entering) {
+      var announcement = $('result-announcement');
+      if (announcement) announcement.textContent = 'Match over. ' + $('r-title').textContent;
+    }
+  }
+  /** v1.8.2 match summary: this match's highlights, new unlocks, closest skin goal, today's challenge. */
+  function renderSummary() {
+    var esc = function (x) { return String(x).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); };
+    var MS = window.MatchSummary, box = $('r-summary'), pr = $('r-progress');
+    if (!box || !pr) return;
+    if (!MS || G.online) { box.innerHTML = ''; pr.innerHTML = ''; return; }
+    box.innerHTML = MS.chips(G.tally).map(function (c) { return '<span class="r-chip k-' + c.kind + (c.value ? ' on' : '') + '"><b>' + c.value + '</b><small>' + c.label + '</small></span>'; }).join('');
+    var html = '';
+    if (G.unlocks && G.unlocks.length) html += '<div class="r-unlock"><span aria-hidden="true">★</span> New: ' + G.unlocks.map(esc).join(' · ') + '</div>';
+    var g = MS.nextGoal(save, TOKEN_SKINS);
+    if (g) html += '<div class="r-goal"><div class="r-goal-top"><span>Next skin: <b>' + esc(g.name) + '</b></span><small>' + esc(g.text) + '</small></div><span class="lvl-bar"><i style="width:' + Math.round(g.pct * 100) + '%"></i></span></div>';
+    if (DAILY && save.daily) { var cs = DAILY.challengeStatus(save.daily, today()); html += '<button type="button" class="r-daily' + (cs.done && !cs.claimed ? ' ready' : '') + '" id="btn-r-daily"><span>Daily: ' + esc(cs.title) + '</span><b>' + (cs.claimed ? '✓ Claimed' : cs.done ? 'Claim ' + cs.coins : cs.progress + '/' + cs.goal) + '</b></button>'; }
+    pr.innerHTML = html;
+    var db = $('btn-r-daily'); if (db) db.onclick = function () { SFX.click(); stopCelebration(); openDaily(); };
   }
   /** The ONLY place an interstitial may appear: leaving the result screen after a finished match. */
   function leaveResult(dest) {
     if (!G || G.st.phase !== 'over') return;
     stopCelebration();
     hide('result');
-    var seats = G.seats, mode = G.mode;
+    var announcement = $('result-announcement');
+    if (announcement) announcement.textContent = '';
+    var seats = G.seats, mode = G.mode, entryFee = G.entryFee || 0, championshipStage = G.championshipStage;
+    var championshipNext = championshipStage != null && save.championship && save.championship.status === 'active' && save.championship.stage === championshipStage + 1;
     G = null; save.game = null; persist();
     Ads.maybeInterstitial(gate).then(function () {
       persist();
-      if (dest === 'again') startMatch(seats, mode); else showHome();
+      if (dest === 'again' && championshipNext) startChampionshipRound();
+      else if (dest === 'again' && championshipStage == null) startMatch(seats, mode, false, entryFee);
+      else { showHome(); var homeAction = $('btn-vs-ai'); if (homeAction) setTimeout(function () { if (!$('home').classList.contains('hidden')) homeAction.focus({ preventScroll: true }); }, 0); } // v1.8.7 (#111)
     });
   }
   function doubleCoins() {
@@ -2081,20 +2512,131 @@
 
   // ---------------- screens ----------------
   function screen(id) { ['home', 'setup', 'game'].forEach(function (k) { $(k).classList.toggle('hidden', k !== id); }); }
+  var dailySpinBusy = false, dailyWheelOrigin = null, selectedEntryFee = 0;
+  function dailyWheelSVG() {
+    var prizes = DailySpin ? DailySpin.PRIZES : [25, 50, 75, 100, 150, 250], n = prizes.length, out = '';
+    var colors = ['#e0a21c', '#c77b19'];
+    for (var i = 0; i < n; i++) {
+      var a0 = (i - 0.5) / n * Math.PI * 2 - Math.PI / 2, a1 = (i + 0.5) / n * Math.PI * 2 - Math.PI / 2, r = 96;
+      out += '<path d="M0 0 L' + (Math.cos(a0) * r).toFixed(2) + ' ' + (Math.sin(a0) * r).toFixed(2) + ' A' + r + ' ' + r + ' 0 0 1 ' + (Math.cos(a1) * r).toFixed(2) + ' ' + (Math.sin(a1) * r).toFixed(2) + 'Z" fill="' + colors[i % 2] + '" stroke="rgba(0,0,0,.28)" stroke-width="1"/>';
+      out += '<g transform="rotate(' + (i / n * 360) + ') translate(0 -60)"><text y="5" text-anchor="middle" font-size="15" font-weight="900" fill="#fff" font-family="Inter,system-ui,sans-serif">' + prizes[i] + '</text><text y="19" text-anchor="middle" font-size="8" font-weight="800" fill="#fff" font-family="Inter,system-ui,sans-serif">COINS</text></g>';
+    }
+    return out + '<circle r="96" fill="none" stroke="rgba(255,255,255,.85)" stroke-width="3"/><circle r="19" fill="#12151b" stroke="#fff" stroke-width="3"/><text y="7" text-anchor="middle" font-size="18" font-weight="900" fill="#fff" font-family="Inter,system-ui,sans-serif">C</text>';
+  }
+  function restoreDailyWheel() {
+    if (!dailyWheelOrigin) return;
+    var w = $('wheel'), origin = dailyWheelOrigin;
+    if (origin.next && origin.next.parentNode === origin.parent) origin.parent.insertBefore(w, origin.next); else origin.parent.appendChild(w);
+    w.className = 'wheel hidden'; w.removeAttribute('data-daily'); dailyWheelOrigin = null;
+  }
+  function updateDailySpinButton() {
+    var button = $('btn-daily-spin');
+    if (!button || !DailySpin) return;
+    var left = DailySpin.remainingMs(save.dailySpinAt, Date.now()), status = $('daily-spin-status');
+    if (dailySpinBusy) { status.textContent = 'Spinning…'; button.disabled = true; }
+    else if (!left) { status.textContent = 'Ready · free prize from 25–250 coins'; button.disabled = false; }
+    else {
+      var hrs = Math.floor(left / 3600000), mins = Math.ceil((left % 3600000) / 60000);
+      status.textContent = 'Next free spin in ' + hrs + 'h ' + mins + 'm'; button.disabled = true;
+    }
+    button.setAttribute('aria-label', button.disabled ? status.textContent : 'Spin once for a free daily coin prize');
+  }
+  function spinDailyCoins() {
+    if (dailySpinBusy || !DailySpin || !DailySpin.available(save.dailySpinAt, Date.now())) return updateDailySpinButton();
+    var draw = DailySpin.claim(save.dailySpinAt, Date.now(), Math.random());
+    if (!draw.ok) return updateDailySpinButton();
+    var before = { coins: save.coins, lastAt: save.dailySpinAt };
+    save.coins += draw.prize; save.dailySpinAt = draw.lastAt;
+    if (!persist()) { save.coins = before.coins; save.dailySpinAt = before.lastAt; updateDailySpinButton(); return toast('Spin reward could not be saved. Please try again.', 2200); }
+    dailySpinBusy = true; updateDailySpinButton(); setCoins();
+    var w = $('wheel'), svg = $('wheel-svg'), result = $('wheel-result');
+    dailyWheelOrigin = { parent: w.parentNode, next: w.nextSibling };
+    $('app').appendChild(w); w.className = 'wheel boost home-daily'; w.setAttribute('data-daily', 'true');
+    $('wheel-title').textContent = 'Daily free spin · 24-hour reward';
+    $('wheel-note').textContent = 'One free spin per 24 hours · offline coins only';
+    result.innerHTML = '&nbsp;'; result.className = 'wheel-result'; svg.innerHTML = dailyWheelSVG();
+    svg.style.transition = 'none'; svg.style.transform = 'rotate(0deg)'; void svg.getBoundingClientRect();
+    var duration = save.settings.fast ? 1000 : 1650, target = -(draw.segment * 360 / DailySpin.PRIZES.length) - 360 * 5;
+    window.setTimeout(function () { svg.style.transition = 'transform ' + duration + 'ms cubic-bezier(.12,.72,.2,1)'; svg.style.transform = 'rotate(' + target + 'deg)'; }, 30);
+    var ticks = 0, timer = window.setInterval(function () { SFX.spinTick(ticks++); if (ticks > 14) window.clearInterval(timer); }, duration / 16);
+    show('wheel');
+    window.setTimeout(function () {
+      window.clearInterval(timer); result.innerHTML = '<b>+' + draw.prize + ' coins</b><span>Your next free spin is available in 24 hours.</span>'; result.className = 'wheel-result on good';
+      SFX.good(); haptic('success'); setCoins();
+      window.setTimeout(function () { hide('wheel'); restoreDailyWheel(); dailySpinBusy = false; updateDailySpinButton(); toast('Daily spin: +' + draw.prize + ' coins'); }, 1350);
+    }, duration + 80);
+  }
+  function updateHomeScrollHint() {
+    var home = $('home'), hint = $('home-scroll-hint');
+    if (!home || !hint) return;
+    var overflow = home.scrollHeight > home.clientHeight + 16;
+    var atBottom = home.scrollTop + home.clientHeight >= home.scrollHeight - 18;
+    hint.classList.toggle('hidden', !overflow || atBottom);
+  }
+  function updateChampionshipHome() {
+    var el = $('championship-home-status'), t = save.championship;
+    if (!el) return;
+    el.textContent = t && t.status === 'active' ? 'Resume · ' + Championship.label(t.stage) + ' · ' + t.wins + '/3 wins' :
+      t && t.status === 'champion' ? 'Champion Crown earned · enter a new bracket' :
+      t && t.status === 'eliminated' ? 'Last run ended · 8-player QF → SF → Final' : '8-player bracket · Quarter-final → Semi-final → Final';
+  }
+  function updateChampionshipDialog() {
+    var t = save.championship, active = !!(t && t.status === 'active');
+    $('championship-start').classList.toggle('hidden', active);
+    $('championship-resume').classList.toggle('hidden', !active);
+    $('championship-entry-fee').disabled = active;
+    if (active) {
+      $('championship-notice').textContent = Championship.label(t.stage) + ' in progress · ' + t.wins + '/3 wins · ' + t.jackpot.toLocaleString('en-US') + '-coin jackpot. Continue on this device.';
+    } else if (t && t.status === 'champion') {
+      $('championship-notice').textContent = 'Champion Crown earned. Enter a fresh 8-player bracket when ready.';
+    } else if (t && t.status === 'eliminated') {
+      $('championship-notice').textContent = 'Last bracket ended in the ' + Championship.label(t.stage) + '. Choose a new entry fee to try again.';
+    } else {
+      var fee = Number($('championship-entry-fee').value || 50);
+      $('championship-notice').textContent = 'Entry ' + fee + ' local coins · final jackpot ' + (fee * 8).toLocaleString('en-US') + ' coins · final win also grants the Champion Crown.';
+    }
+    $('championship-start').disabled = active || save.coins < Number($('championship-entry-fee').value || 50);
+  }
+  function openChampionshipDialog() { updateChampionshipDialog(); show('championship'); tip('championship'); }
+  function startChampionship() {
+    if (!Championship || save.championship && save.championship.status === 'active') return;
+    var fee = Number($('championship-entry-fee').value || 50);
+    if (Championship.FEES.indexOf(fee) < 0) return toast('Choose a valid Championship entry.', 2000);
+    if (save.coins < fee) return toast('You need ' + fee + ' local coins to enter.', 2000);
+    var t = Championship.create(fee, Date.now() ^ Math.floor(Math.random() * 1e9), Date.now()), before = save.coins;
+    if (!t) return toast('Championship could not be started.', 2000);
+    save.coins -= fee; save.championship = t;
+    if (!persist()) { save.coins = before; save.championship = null; updateChampionshipDialog(); return toast('Championship entry could not be saved.', 2300); }
+    hide('championship'); setCoins(); updateChampionshipHome(); startChampionshipRound();
+  }
+  function startChampionshipRound() {
+    var t = save.championship;
+    if (!t || t.status !== 'active' || !Championship.valid(t)) return toast('No active Championship to resume.', 2200);
+    var levels = ['easy', 'medium', 'hard'], seats = [null, { type: 'ai', level: levels[t.stage] }, null, { type: 'human' }];
+    hide('championship'); startMatch(seats, 'classic', false, 0, t.stage);
+  }
+  function resumeChampionship() {
+    var t = save.championship;
+    if (G && G.championshipStage != null && t && t.status === 'active' && G.championshipStage === t.stage) { hide('championship'); showGame(); }
+    else startChampionshipRound();
+  }
   function showHome() {
     cancelFlow(); stopTimer(); paused = false; stopCelebration();
     ['result', 'menu', 'chat'].forEach(hide);
+    closeGameTips();
     $('tutorial-intro').classList.add('hidden'); $('tutorial-coach').classList.add('hidden');
-    screen('home'); updateHome(); setCoins(); setLevel();
+    screen('home'); updateHome(); setCoins(); setLevel(); updateDailyDot();
   }
   function updateHome() {
     var cont = G && G.st.phase !== 'over';
+    updateHomeStats();
+    updateDailySpinButton(); updateHomeScrollHint(); updateChampionshipHome();
     $('btn-continue').classList.toggle('hidden', !cont);
-    if (cont) { var st = G.st; $('continue-sub').textContent = (st.mode === 'mystery' ? 'Mystery Tiles · ' : st.mode === 'lucky' ? 'Lucky Chaos Ludo · ' : st.mode === 'quick' ? 'Quick Ludo · ' : st.mode === 'team' ? 'Team Ludo · ' : st.mode === 'arrow' ? 'Arrow Ludo · ' : st.mode === 'friendly' ? 'Friendly · ' : '') + (hasAI(st) ? 'vs Computer' : 'Pass & Play') + ' · ' + st.players.length + ' players'; }
+    if (cont) { var st = G.st; $('continue-sub').textContent = (G.championshipStage != null ? Championship.label(G.championshipStage) + ' · ' : '') + (st.mode === 'mystery' ? 'Mystery Tiles · ' : st.mode === 'lucky' ? 'Lucky Chaos Ludo · ' : st.mode === 'quick' ? 'Quick Ludo · ' : st.mode === 'team' ? 'Team Ludo · ' : st.mode === 'arrow' ? 'Arrow Ludo · ' : st.mode === 'friendly' ? 'Friendly · ' : '') + (hasAI(st) ? 'vs Computer' : 'Pass & Play') + ' · ' + st.players.length + ' players'; }
   }
   var setupKind = 'ai', setupMode = 'classic';
   function showSetup(kind, mode) {
-    setupKind = kind; setupMode = mode || save.setup.mode[kind] || 'classic'; screen('setup');
+    setupKind = kind; setupMode = mode || save.setup.mode[kind] || 'classic'; selectedEntryFee = 0; $('entry-fee').value = '0'; screen('setup');
     var TITLES = { mystery: 'Mystery Tiles', lucky: 'Lucky Chaos Ludo', quick: 'Quick Ludo', team: 'Team Ludo', arrow: 'Arrow Ludo', friendly: 'Friendly Ludo' };
     $('setup-title').textContent = TITLES[setupMode] || (kind === 'ai' ? 'Play vs Computer' : 'Pass & Play');
     renderSetup();
@@ -2112,6 +2654,8 @@
   }
   function renderSetup() {
     var seats = save.setup[setupKind], list = $('seat-list'); list.innerHTML = '';
+    var activeSeats = seats.filter(Boolean);
+    $('practice-note').classList.toggle('hidden', !(activeSeats.length >= 2 && activeSeats.every(function (x) { return x.type === 'human'; })));
     each($('mode-seg').children, function (b) { var selected = b.dataset.mode === setupMode; b.classList.toggle('on', selected); b.setAttribute('aria-pressed', selected ? 'true' : 'false'); });
     var NOTES = {
       mystery: 'Mystery Tiles: ? and ! tiles on the track spin a wheel of events (shield, jump, swap, zap, freeze…). No stakes: every match is free.',
@@ -2132,7 +2676,7 @@
       var head = document.createElement('div'); head.className = 'seat-head';
       var dot = document.createElement('span'); dot.className = 'sw-dot'; dot.style.background = seatColor(s); dot.setAttribute('aria-hidden', 'true');
       var name = document.createElement('span'); name.className = 'sname'; name.textContent = NAMES[s];
-      var position = document.createElement('small'); position.textContent = pos[s]; name.appendChild(position); head.appendChild(dot); head.appendChild(name); row.appendChild(head);
+      var position = document.createElement('small'); var per = x && x.type === 'ai' ? AI_PERSONA[x.level] : null; position.textContent = pos[s] + (per ? ' · ' + per.name + ', ' + per.blurb : ''); name.appendChild(position); head.appendChild(dot); head.appendChild(name); row.appendChild(head);
       var seg = document.createElement('div'); seg.className = 'seg seat-options'; seg.setAttribute('role', 'group'); seg.setAttribute('aria-label', NAMES[s] + ' player type');
       [['off', 'Off'], ['human', 'Human'], ['easy', 'Easy'], ['medium', 'Normal'], ['hard', 'Hard']].forEach(function (o) {
         var b = document.createElement('button'); b.type = 'button'; b.textContent = o[1]; b.dataset.v = o[0]; b.dataset.seat = s;
@@ -2153,8 +2697,13 @@
       list.appendChild(row);
     });
     var n = seats.filter(Boolean).length, h = seats.filter(function (x) { return x && x.type === 'human'; }).length;
-    var msg = setupMode === 'team' && n !== 4 ? 'Team Ludo needs all 4 corners. Partners sit opposite.' : n < 2 ? 'Choose at least 2 players.' : h < 1 ? 'At least one player must be human.' : setupMode === 'quick' && n > 4 ? '' : '';
+    var msg = setupMode === 'team' && n !== 4 ? 'Team Ludo needs all 4 corners. Partners sit opposite.' : n < 2 ? 'Choose at least 2 players.' : h < 1 ? 'At least one player must be human.' : '';
+    var stakeCost = selectedEntryFee * h, stakePool = selectedEntryFee * n;
+    var recoverableStake = G && G.stakePaid > 0 && !G.stakeSettled ? G.stakePaid : 0;
+    if (!msg && stakeCost > save.coins + recoverableStake) msg = 'Need ' + stakeCost.toLocaleString('en-US') + ' coins for this entry fee.';
     $('setup-msg').textContent = msg; $('btn-start').disabled = !!msg;
+    $('entry-fee').value = String(selectedEntryFee);
+    $('stake-note').textContent = selectedEntryFee ? ('Charge ' + selectedEntryFee.toLocaleString('en-US') + ' local coins per human seat (' + stakeCost.toLocaleString('en-US') + ' total). Winner takes the ' + n + '× pool: ' + stakePool.toLocaleString('en-US') + ' coins. Offline only; computer entries are virtual house-backed seats.') : 'Optional local wager · winner takes a 2×/3×/4× virtual pool. No cash value; online room stakes require the server-owned cloud wallet.';
     each($('presets').children, function (b) { var selected = (b.dataset.p === '1v1' && n === 2) || (b.dataset.p === '3' && n === 3) || (b.dataset.p === '4' && n === 4); b.setAttribute('aria-pressed', selected ? 'true' : 'false'); });
     var summary = $('rules-sum'); summary.innerHTML = '';
     rulesSummary().forEach(function (text) { var chip = document.createElement('span'); chip.className = 'rule-chip'; chip.textContent = text; summary.appendChild(chip); });
@@ -2168,14 +2717,24 @@
   }
   function showGame() {
     ['result', 'menu', 'chat'].forEach(hide);
+    lastOfflineTurnAnnouncement = '';
     screen('game'); paused = false;
+    if (G && !G.online && G.st) { if (G.st.rules && G.st.rules.arrows || G.st.mode === 'arrow') { tip('arrow'); tip('danger'); } if (!hasAI(G.st)) tip('practice'); }
     if (G.view == null) G.view = viewOf(G.st);
     buildPods(); buildTiles(); buildPieces(); layout(); render();
     if (G.st.phase === 'over') { finishMatch(); return; }
     advance();
   }
-  function openMenu() { if (!G) return; cancelFlow(); stopTimer(); paused = true; layoutPieces(true); render(); persist(); show('menu'); }
-  function resumeFromMenu() { hide('menu'); paused = false; layoutPieces(true); advance(); }
+  function openMenu() {
+    if (!G) return;
+    cancelFlow(); stopTimer(); paused = true; layoutPieces(true); render(); persist();
+    var menu = $('menu'); menu.removeAttribute('aria-hidden'); menu.setAttribute('aria-modal', 'true');
+    show('menu'); $('menu-title').focus({ preventScroll: true });
+  }
+  function resumeFromMenu() {
+    hide('menu'); paused = false; lastOfflineTurnAnnouncement = ''; layoutPieces(true); advance();
+    $('btn-home').focus({ preventScroll: true });
+  }
   function askConfirm(title, text, yes, onYes, onNo) {
     $('confirm-title').textContent = title; $('confirm-text').textContent = text; $('confirm-yes').textContent = yes;
     $('confirm').classList.toggle('exit-confirm', title === 'Exit match?');
@@ -2191,8 +2750,11 @@
     if (!G || G.st.phase === 'over') return;
     cancelFlow(); stopTimer(); paused = true; hide('chat');
     layoutPieces(true); render(); persist();
-    askConfirm('Exit match?', 'Are you sure you want to exit the match? Progress will be lost.', 'Exit', function () {
-      cancelFlow(); stopTimer(); G = null; save.game = null; persist(); showHome();
+    var exitCopy = G.championshipStage != null ? 'This round will be discarded. Your paid Championship entry remains active and can be resumed from the Championship card.' : 'Match progress will be lost. Any unfinished local entry fee will be returned.';
+    askConfirm('Exit match?', exitCopy, 'Exit', function () {
+      cancelFlow(); stopTimer();
+      if (G && G.stakePaid > 0 && !G.stakeSettled) { save.coins += G.stakePaid; G.stakeSettled = true; setCoins(); }
+      G = null; save.game = null; persist(); showHome();
     }, function () {
       hide('menu'); paused = false;
       if (G) { buildPods(); buildTiles(); buildPieces(); layout(); render(); advance(); }
@@ -2206,8 +2768,75 @@
       ['Wins vs Easy', S.vs.easy[1] + ' / ' + S.vs.easy[0]], ['Wins vs Normal', S.vs.medium[1] + ' / ' + S.vs.medium[0]], ['Wins vs Hard', S.vs.hard[1] + ' / ' + S.vs.hard[0]], ['Mystery events', S.events],
       ['Mystery wins', S.mystery[1] + ' / ' + S.mystery[0]], ['Lucky Chaos wins', (S.lucky||[0,0])[1] + ' / ' + (S.lucky||[0,0])[0]], ['Quick wins', (S.quick||[0,0])[1] + ' / ' + (S.quick||[0,0])[0]], ['Team wins', (S.team||[0,0])[1] + ' / ' + (S.team||[0,0])[0]], ['Arrow wins', (S.arrow||[0,0])[1] + ' / ' + (S.arrow||[0,0])[0]], ['Friendly wins', (S.friendly||[0,0])[1] + ' / ' + (S.friendly||[0,0])[0]], ['1 v 1 wins', S.duel[1] + ' / ' + S.duel[0]], ['4-player wins', S.four[1] + ' / ' + S.four[0]], ['Pass & Play', S.pass]];
     $('stats-body').innerHTML = cells.map(function (c) { return '<div><b>' + c[1] + '</b><span>' + c[0] + '</span></div>'; }).join('');
+    renderHistory();
+    $('profile-level').textContent = lv.level;
+    $('profile-xp').textContent = save.xp.toLocaleString('en-US') + ' XP · ' + lv.into + ' / ' + lv.need + ' to next level';
+    var crowned = !!(save.flags.crownFrame || save.flags.championshipCrown), frame = $('profile-avatar-frame');
+    frame.classList.toggle('has-crown', crowned); frame.title = save.flags.championshipCrown ? 'Tournament Champion' : save.flags.crownFrame ? 'Level 10 Crown Frame' : 'Player profile';
+    frame.querySelector('span').textContent = crowned ? '♛' : '✦';
+    var roadmap = ProgressionRewards ? ProgressionRewards.eligible(lv.level, save.rewardClaims) : [];
+    $('level-roadmap-items').replaceChildren();
+    roadmap.forEach(function (reward) {
+      var row = document.createElement('div'); row.className = 'roadmap-item' + (reward.reached ? ' reached' : '') + (reward.unlocked ? ' claimed' : '');
+      var level = document.createElement('span'); level.className = 'roadmap-level'; level.textContent = 'LV ' + reward.level;
+      var copy = document.createElement('span'); copy.className = 'roadmap-copy';
+      var title = document.createElement('b'); title.textContent = reward.title;
+      var detail = document.createElement('small'); detail.textContent = reward.kind === 'coins' ? 'One-time local coin boost' : reward.kind === 'dice' ? 'Gold Dice cosmetic unlock' : 'Profile crown frame';
+      copy.append(title, detail);
+      var status = document.createElement('span'); status.className = 'roadmap-status'; status.textContent = reward.unlocked ? 'Claimed' : reward.reached ? 'Ready' : 'Upcoming';
+      row.append(level, copy, status); $('level-roadmap-items').appendChild(row);
+    });
   }
-  var skinTab = 'boards';
+  var MODE_NAMES = { classic: 'Classic', mystery: 'Mystery Tiles', lucky: 'Lucky Chaos', quick: 'Quick', team: 'Team', arrow: 'Arrows', friendly: 'Friendly' };
+  var historyFilter = 'all';
+  function clearHistory() {
+    askConfirm('Clear match history?', 'This removes the Recent matches list on this device. Coins, XP, stats and unlocks are kept.', 'Clear', function () {
+      SFX.click(); save.history = []; persist(); renderHistory(); toast('Match history cleared.');
+    }, function () { renderHistory(); });
+  }
+  function renderHistory() {
+    var list = $('history-list'); if (!list) return;
+    var all = normalizeHistory(save.history), items = all.filter(function (h) { return historyFilter === 'all' || (historyFilter === 'practice' ? h.practice : !h.practice); });
+    list.replaceChildren();
+    each($('history-filter').querySelectorAll('button'), function (b) { var on = b.dataset.filter === historyFilter; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); });
+    $('btn-clear-history').disabled = !all.length;
+    $('history-empty').classList.toggle('hidden', items.length > 0);
+    $('history-empty').textContent = !all.length ? 'Finished matches on this device appear here. Pass & Play games with no computer seats are marked Practice.' :
+      historyFilter === 'practice' ? 'No practice matches yet. All-human Pass & Play games show up here.' : 'No ranked matches yet. Games with a computer seat show up here.';
+    items.forEach(function (h) {
+      var li = document.createElement('li'); li.className = 'history-item' + (h.practice ? ' practice' : '') + (h.place === 1 ? ' won' : '');
+      var place = document.createElement('span'); place.className = 'history-place'; place.textContent = h.place === 1 ? '1st' : h.place === 2 ? '2nd' : h.place === 3 ? '3rd' : '4th';
+      var copy = document.createElement('span'); copy.className = 'history-copy';
+      var title = document.createElement('b'); title.textContent = (MODE_NAMES[h.mode] || 'Classic') + (h.champ ? ' · Championship' : '');
+      var meta = document.createElement('small'); var d = new Date(h.at);
+      meta.textContent = (h.vsAi ? 'vs Computer' : 'Pass & Play') + ' · ' + h.players + 'P · ' + d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) + ' ' + d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+      copy.append(title, meta);
+      var reward = document.createElement('span'); reward.className = 'history-reward';
+      if (h.practice) { var tag = document.createElement('span'); tag.className = 'history-tag'; tag.textContent = 'Practice'; reward.appendChild(tag); }
+      reward.appendChild(document.createTextNode((h.coins ? '+' + h.coins + ' coins · ' : '') + '+' + h.xp + ' XP'));
+      li.setAttribute('aria-label', (h.practice ? 'Practice match. ' : '') + title.textContent + ', finished ' + place.textContent + ', ' + meta.textContent + ', ' + reward.textContent.replace(/^Practice/, ''));
+      li.append(place, copy, reward); list.appendChild(li);
+    });
+  }
+  function setMoveSpeed(v) {
+    if (!MOVE_SPEEDS[v]) return;
+    save.moveSpeed = v; persist();
+    document.documentElement.style.setProperty('--step-ms', stepMs() + 'ms');
+    renderMoveSpeed();
+  }
+  function renderMoveSpeed() {
+    var seg = $('move-speed'); if (!seg) return;
+    each(seg.querySelectorAll('button'), function (b) { var on = b.dataset.speed === save.moveSpeed; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); b.disabled = !!save.settings.fast; });
+    $('move-speed-note').textContent = save.settings.fast ? 'Fast animations is on, so tokens use the quickest speed.' : 'How quickly tokens hop from square to square.';
+  }
+  function updateHomeStats() {
+    var S = save.stats, rate = S.played ? Math.round(S.won / S.played * 100) + '%' : '–';
+    $('home-matches').textContent = S.played.toLocaleString('en-US');
+    $('home-wins').textContent = S.won.toLocaleString('en-US');
+    $('home-win-rate').textContent = rate;
+    $('btn-stats').setAttribute('aria-label', 'Open player statistics. ' + S.played + ' matches, ' + S.won + ' wins, ' + rate + ' win rate.');
+  }
+  var skinTab = 'boards', rulesReturnFocus = null;
   function skinRequirement(it) {
     if (it.unlock === 'wins') return 'Unlock at ' + it.threshold + ' lifetime wins';
     if (it.unlock === 'streak') return 'Unlock with ' + it.threshold + ' consecutive wins';
@@ -2285,11 +2914,87 @@
       el.appendChild(b); grid.appendChild(el);
     });
   }
+  /* ---------------- v1.8.0 Token Skins grid + Token Vault ---------------- */
+  function skinPreview(id, idx) {
+    var wrap = document.createElement('div'); wrap.className = 'vault-prev';
+    var el = document.createElement('span'); el.className = 'pc pc-prev'; el.setAttribute('aria-hidden', 'true');
+    var seat = 0; tokenFace(el, seat, 100 * (idx + 1), seatColor(seat), id, TOKEN_EVOLUTION ? TOKEN_EVOLUTION.clampLevel(save.tokenEvo || 1) : 1);
+    wrap.appendChild(el); return wrap;
+  }
+  function skinAction(id) {
+    var st = TOKEN_SKINS.state(id, save), result;
+    if (st.owned) result = TOKEN_SKINS.equip(save, id, persist);
+    else if (st.canUnlock) result = TOKEN_SKINS.unlock(save, id, persist);
+    else { toast('Locked: ' + TOKEN_SKINS.unlockText(st.skin), 2400); return; }
+    if (!result.ok) { if (result.reason === 'save-failed') toast('Could not save. Check device storage.', 2600); return; }
+    if (result.spent > 0) SFX.coin(); else if (SFX.unlock) SFX.unlock(); else SFX.click();
+    if (!st.owned) toast(result.name + ' unlocked' + (result.free ? ' (free milestone)' : ' · ' + result.spent + ' coins') + ' and equipped', 2400);
+    setCoins(); if (!$('skins').classList.contains('hidden')) renderSkins(); if (!$('vault').classList.contains('hidden')) renderVault();
+    if (G && !$('game').classList.contains('hidden')) { buildPieces(); layout(); render(); }
+  }
+  function skinButton(id) {
+    var st = TOKEN_SKINS.state(id, save), b = document.createElement('button');
+    b.type = 'button'; b.className = 'btn ' + (st.equipped ? 'plate' : st.owned || st.canUnlock ? 'primary' : 'plate');
+    if (st.equipped) { b.textContent = 'Equipped'; b.disabled = true; }
+    else if (st.owned) b.textContent = 'Equip';
+    else if (st.canUnlock && st.milestone) b.textContent = 'Unlock free';
+    else if (st.canUnlock) b.textContent = 'Unlock · ' + st.skin.coins.toLocaleString('en-US');
+    else { b.textContent = 'Locked'; b.disabled = true; }
+    b.dataset.skinBtn = id;
+    b.setAttribute('aria-label', st.skin.name + ': ' + b.textContent);
+    b.addEventListener('click', function () { skinAction(id); });
+    return b;
+  }
+  function renderTokenSkins() {
+    if (!TOKEN_SKINS) return;
+    if (TOKEN_SKINS.collectEligible(save).length) persist();
+    var grid = $('skin-grid');
+    var top = document.createElement('div'); top.className = 'vault-link-row';
+    top.innerHTML = '<p class="note">Token skins change the material only. Your seat colour stays on the base band.</p>';
+    var vb = document.createElement('button'); vb.type = 'button'; vb.className = 'btn plate'; vb.id = 'btn-vault-skins'; vb.textContent = 'Open Token Vault';
+    vb.addEventListener('click', function () { SFX.click(); hide('skins'); openVault(); });
+    top.appendChild(vb); grid.appendChild(top);
+    TOKEN_SKINS.SKINS.forEach(function (sk, idx) {
+      var st = TOKEN_SKINS.state(sk.id, save), r = st.rarity;
+      var el = document.createElement('div'); el.className = 'skin tskin r-' + r.id + (st.equipped ? ' on' : '') + (!st.owned && !st.canUnlock ? ' is-locked' : '');
+      el.dataset.skin = sk.id;
+      el.appendChild(skinPreview(sk.id, idx));
+      var nm = document.createElement('div'); nm.className = 'nm'; nm.textContent = sk.name; el.appendChild(nm);
+      var rc = document.createElement('small'); rc.className = 'rarity-chip'; rc.style.setProperty('--rar', r.color); rc.textContent = r.name; el.appendChild(rc);
+      el.appendChild(skinButton(sk.id)); grid.appendChild(el);
+    });
+  }
+  function renderVault() {
+    if (!TOKEN_SKINS) return;
+    if (TOKEN_SKINS.collectEligible(save).length) persist();
+    var list = $('vault-list'); list.innerHTML = '';
+    var evo = TOKEN_EVOLUTION ? TOKEN_EVOLUTION.clampLevel(save.tokenEvo || 1) : 1;
+    var owned = TOKEN_SKINS.normalize(save).owned.length;
+    $('vault-count').textContent = owned + '/' + TOKEN_SKINS.SKINS.length + ' owned';
+    TOKEN_SKINS.SKINS.forEach(function (sk, idx) {
+      var st = TOKEN_SKINS.state(sk.id, save), r = st.rarity;
+      var row = document.createElement('div'); row.className = 'vault-row r-' + r.id + (st.equipped ? ' on' : '') + (st.owned ? ' owned' : ' locked');
+      row.dataset.skin = sk.id;
+      row.appendChild(skinPreview(sk.id, 20 + idx));
+      var info = document.createElement('div'); info.className = 'vault-info';
+      var stateHtml = st.owned ? '<span class="vault-own">✓ Owned</span>' : '<span class="vault-lock" aria-label="Locked">🔒 ' + TOKEN_SKINS.unlockText(sk) + '</span>';
+      var prog = st.owned || sk.starter ? '' : '<small class="vault-prog">Progress: ' + (sk.wins ? st.progressWins + '/' + sk.wins + ' wins ' : '') + (sk.kills ? st.progressKills + '/' + sk.kills + ' captures ' : '') + '· ' + Math.min(save.coins, sk.coins).toLocaleString('en-US') + '/' + sk.coins.toLocaleString('en-US') + ' coins</small>';
+      info.innerHTML = '<div class="vault-name"><b>' + sk.name + '</b><span class="rarity-chip" style="--rar:' + r.color + '">' + r.name + '</span></div>' +
+        '<div class="vault-state">' + stateHtml + '</div>' + prog +
+        (!st.owned ? '' : '<div class="vault-mastery" title="Skin Mastery">' + (function (m) { return '<span class="m-stars" aria-label="Mastery ' + m.stars + ' of 3">' + [1, 2, 3].map(function (n) { return '<i class="' + (n <= m.stars ? 'on' : '') + '">★</i>'; }).join('') + '</span><small>' + m.name + ' · ' + m.text + '</small>'; })(TOKEN_SKINS.mastery(st.stats)) + '</div>') +
+        '<div class="vault-stats"><span>Level ' + evo + '/5</span><span>Kills ' + st.stats.kills + '</span><span>Wins ' + st.stats.wins + '</span></div>';
+      row.appendChild(info);
+      row.appendChild(skinButton(sk.id));
+      list.appendChild(row);
+    });
+  }
+  function openVault() { renderVault(); setCoins(); show('vault'); }
   function renderSkins() {
     setCoins();
     each($('skin-tabs').children, function (b) { b.classList.toggle('on', b.dataset.tab === skinTab); });
     var grid = $('skin-grid'); grid.innerHTML = '';
     if (skinTab === 'tokens') { renderTokenEvolution(); return; }
+    if (skinTab === 'tokenskins') { renderTokenSkins(); return; }
     var list = skinTab === 'boards' ? SK.BOARDS : SK.DICE;
     list.forEach(function (it) {
       var state = window.SkinShop.state(it, save, skinTab);
@@ -2335,7 +3040,7 @@
           else if (result.reason === 'event-locked') toast('Diamond skins are reserved for a future event.', 2400);
           return;
         }
-        if (result.newlyOwned && result.price > 0) SFX.coin(); else SFX.click();
+        if (result.newlyOwned) { if (result.price > 0) SFX.coin(); SFX.unlockChime(); } else SFX.click();
         applySkin(); renderSkins(); setCoins();
         if (!$('game').classList.contains('hidden')) { buildPods(); buildTiles(); buildPieces(); layout(); render(); }
       });
@@ -2344,6 +3049,25 @@
   }
   var SETTINGS = ['sound', 'haptics', 'auto', 'undo', 'timer', 'chat', 'fast'];
   var RULE_KEYS = ['safeSquares', 'captureToEnter', 'blocks', 'bonusOnCapture', 'bonusOnHome', 'arrows', 'noCapture'];
+  var settingsOpener = null;
+  var SETTINGS_FOCUSABLE = 'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+  function settingsFocusableControls() {
+    return Array.prototype.slice.call($('settings').querySelectorAll(SETTINGS_FOCUSABLE)).filter(function (el) {
+      return !el.closest('.hidden') && el.getClientRects().length > 0;
+    });
+  }
+  function openSettings(opener) {
+    settingsOpener = opener || document.activeElement;
+    syncSettingsUI(); renderMoveSpeed();
+    show('settings');
+    $('settings-title').focus();
+  }
+  function closeSettings(restoreFocus) {
+    var opener = settingsOpener;
+    settingsOpener = null;
+    hide('settings');
+    if (restoreFocus !== false && opener && document.documentElement.contains(opener) && !opener.disabled) opener.focus();
+  }
   function syncSettingsUI() {
     var locked = !!(G && G.online);
     SETTINGS.forEach(function (k) { $('set-' + k).checked = !!save.settings[k]; });
@@ -2351,6 +3075,48 @@
     each($('rule-style').children, function (b) { b.classList.toggle('on', b.dataset.v === save.rules.rollStyle); b.disabled = locked; });
     if ($('rule-lock-note')) $('rule-lock-note').classList.toggle('hidden', !locked);
     $('btn-privacy-options').classList.toggle('hidden', !(native && Ads.privacyOptionsRequired()));
+    $('btn-restore-backup').disabled = locked;
+    if (locked) $('local-restore-help').textContent = 'Backup restore is disabled during an online match so its connection is not interrupted.';
+    else $('local-restore-help').textContent = 'Choose a Crossfour JSON backup saved on this device. Restoring replaces your offline progress and saved match; nothing is uploaded.';
+  }
+  function setRestoreStatus(message) {
+    var status = $('local-restore-status');
+    if (status) status.textContent = message;
+  }
+  function bindLocalRestore() {
+    var button = $('btn-restore-backup'), input = $('local-restore-file');
+    button.addEventListener('click', function () {
+      if (G && G.online) { setRestoreStatus('Backup restore is unavailable during an online match.'); return; }
+      SFX.click(); input.click();
+    });
+    input.addEventListener('change', function () {
+      var file = input.files && input.files[0];
+      input.value = '';
+      if (!file) return;
+      if (G && G.online) { setRestoreStatus('Backup restore is unavailable during an online match.'); return; }
+      if (file.size > 1024 * 1024) { setRestoreStatus('That file is too large. Choose a backup no larger than 1 MB. Nothing was changed.'); return; }
+      if (typeof FileReader !== 'function') { setRestoreStatus('This browser cannot read a backup file. Your save was not changed.'); return; }
+      var reader = new FileReader();
+      reader.onerror = reader.onabort = function () { setRestoreStatus('The backup file could not be read. Your save was not changed.'); };
+      reader.onload = function () {
+        var snapshot;
+        try { snapshot = JSON.parse(String(reader.result)); }
+        catch (e) { setRestoreStatus('That file is not valid JSON. Your save was not changed.'); return; }
+        var inspected = saveStore.inspectSnapshot(snapshot);
+        if (!inspected.ok) { setRestoreStatus('That file is not a valid backup for this game version. Your save was not changed.'); return; }
+        var date = new Date(inspected.savedAt), dated = isFinite(date.getTime()) ? ' Backup date: ' + date.toLocaleString() + '.' : '';
+        askConfirm('Restore offline save?', 'This will replace the offline profile, settings, statistics and saved match on this device.' + dated + ' The current save is checkpointed before replacement. Online account data is not affected. Continue?', 'Restore', function () {
+          if (G && G.online) { setRestoreStatus('Restore cancelled because an online match is active.'); return; }
+          if (!persist()) { setRestoreStatus('Restore stopped: the current save could not be checkpointed. Check device storage and try again.'); return; }
+          var result = saveStore.importSnapshot(snapshot);
+          if (!result.ok) { setRestoreStatus('Restore failed. Your current saved progress was kept. Check device storage and try again.'); return; }
+          setRestoreStatus('Backup restored. Reloading the saved offline game…');
+          window.setTimeout(function () { window.location.reload(); }, 800);
+        }, function () { setRestoreStatus('Restore cancelled. Your current save was not changed.'); });
+      };
+      try { reader.readAsText(file); }
+      catch (e) { setRestoreStatus('The backup file could not be read. Your save was not changed.'); }
+    });
   }
   function buildRulesEvents() {
     ['boost', 'chaos'].forEach(function (k) {
@@ -2364,14 +3130,70 @@
     });
   }
   function openRules(tab) {
+    var alreadyOpen = isOpen('rules');
+    if (!alreadyOpen) {
+      rulesReturnFocus = document.activeElement && document.activeElement !== document.body ? document.activeElement : null;
+      if (isOpen('menu')) {
+        var menu = $('menu');
+        menu.setAttribute('aria-hidden', 'true'); menu.setAttribute('aria-modal', 'false');
+        if (!rulesReturnFocus || !menu.contains(rulesReturnFocus)) rulesReturnFocus = $('btn-m-rules');
+      } else if (!rulesReturnFocus) rulesReturnFocus = setupVisible() ? $('btn-howto') : $('btn-rules');
+    }
     each($('rules-tabs').children, function (b) { b.classList.toggle('on', b.dataset.tab === tab); });
     each(document.querySelectorAll('.rules-page'), function (p) { p.classList.toggle('hidden', p.dataset.page !== tab); });
     show('rules');
+    if (!alreadyOpen) $('rules-title').focus({ preventScroll: true });
   }
+  function closeRules() {
+    hide('rules');
+    var menu = $('menu'), target = rulesReturnFocus;
+    rulesReturnFocus = null;
+    if (isOpen('menu')) { menu.removeAttribute('aria-hidden'); menu.setAttribute('aria-modal', 'true'); }
+    if (!target || !target.isConnected || target.disabled || target.closest('.hidden') || target.closest('[aria-hidden="true"]')) {
+      target = isOpen('menu') ? $('btn-m-rules') : setupVisible() ? $('btn-howto') : $('btn-rules');
+    }
+    if (target && typeof target.focus === 'function') target.focus({ preventScroll: true });
+  }
+  function handleGameDialogKeys(e) {
+    var overlays = Array.prototype.slice.call(document.querySelectorAll('.overlay:not(.hidden)'));
+    var dialog = overlays.length ? overlays[overlays.length - 1] : null;
+    if (dialog !== $('menu') && dialog !== $('rules')) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      if (dialog.id === 'menu') $('btn-m-resume').click();
+      else { var close = dialog.querySelector('[data-close="rules"]'); if (close) close.click(); }
+      return;
+    }
+    if (e.key !== 'Tab') return;
+    var focusable = Array.prototype.slice.call(dialog.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')).filter(function (el) {
+      return !el.closest('.hidden') && !el.closest('[aria-hidden="true"]') && el.getClientRects().length > 0;
+    });
+    if (!focusable.length) { e.preventDefault(); var title = dialog.querySelector('[tabindex="-1"]'); if (title) title.focus({ preventScroll: true }); return; }
+    var first = focusable[0], last = focusable[focusable.length - 1];
+    if (!dialog.contains(document.activeElement)) { e.preventDefault(); (e.shiftKey ? last : first).focus({ preventScroll: true }); return; }
+    if (e.shiftKey && (document.activeElement === first || document.activeElement === dialog.querySelector('[tabindex="-1"]'))) {
+      e.preventDefault(); last.focus({ preventScroll: true });
+    } else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus({ preventScroll: true }); }
+  }
+  document.addEventListener('keydown', handleGameDialogKeys);
   function setupVisible() { return !$('setup').classList.contains('hidden'); }
+  function launchSetupMatch(seats, mode, offerTutorial, fee) {
+    if (G && G.stakePaid > 0 && !G.stakeSettled) { save.coins += G.stakePaid; G.stakeSettled = true; }
+    startMatch(seats, mode, offerTutorial, fee);
+  }
 
   // ---------------- input ----------------
   $('btn-continue').addEventListener('click', function () { SFX.unlock(); SFX.click(); if (G) showGame(); });
+  $('btn-daily-spin').addEventListener('click', function () { SFX.unlock(); SFX.click(); spinDailyCoins(); });
+  $('home').addEventListener('scroll', updateHomeScrollHint, { passive: true });
+  $('home-scroll-hint').addEventListener('click', function () { SFX.click(); $('home').scrollBy({ top: Math.max(180, Math.round($('home').clientHeight * 0.58)), behavior: 'smooth' }); });
+  window.addEventListener('resize', updateHomeScrollHint);
+  window.setInterval(updateDailySpinButton, 60000);
+  $('btn-championship').addEventListener('click', function () { SFX.click(); openChampionshipDialog(); });
+  $('championship-cancel').addEventListener('click', function () { SFX.click(); hide('championship'); });
+  $('championship-entry-fee').addEventListener('change', updateChampionshipDialog);
+  $('championship-start').addEventListener('click', function () { SFX.unlock(); SFX.click(); startChampionship(); });
+  $('championship-resume').addEventListener('click', function () { SFX.unlock(); SFX.click(); resumeChampionship(); });
   $('btn-vs-ai').addEventListener('click', function () { SFX.unlock(); SFX.click(); showSetup('ai', 'classic'); });
   $('btn-mystery').addEventListener('click', function () { SFX.unlock(); SFX.click(); showSetup('ai', 'mystery'); });
   $('btn-lucky').addEventListener('click', function () { SFX.unlock(); SFX.click(); showSetup('ai', 'lucky'); });
@@ -2391,16 +3213,22 @@
   });
   $('btn-pass').addEventListener('click', function () { SFX.unlock(); SFX.click(); showSetup('pass'); });
   $('btn-setup-back').addEventListener('click', function () { SFX.click(); showHome(); });
+  $('entry-fee').addEventListener('change', function () { selectedEntryFee = Number(this.value) || 0; renderSetup(); if (selectedEntryFee) tip('fee'); });
+  each($('move-speed').querySelectorAll('button'), function (b) { b.addEventListener('click', function () { SFX.click(); setMoveSpeed(b.dataset.speed); }); });
+  each($('history-filter').querySelectorAll('button'), function (b) { b.addEventListener('click', function () { SFX.click(); historyFilter = b.dataset.filter; renderHistory(); }); });
+  $('btn-clear-history').addEventListener('click', function () { SFX.click(); clearHistory(); });
+  $('btn-reset-tips').addEventListener('click', function () { SFX.click(); resetTips(); });
+  $('tip-ok').addEventListener('click', function () { SFX.click(); dismissTip(); });
   each($('mode-seg').children, function (b) { b.addEventListener('click', function () { SFX.click(); setupMode = b.dataset.mode; save.setup.mode[setupKind] = setupMode; persist(); renderSetup(); }); });
   each($('presets').children, function (b) { b.addEventListener('click', function () { SFX.click(); applyPreset(b.dataset.p); }); });
-  $('btn-edit-rules').addEventListener('click', function () { SFX.click(); syncSettingsUI(); show('settings'); });
+  $('btn-edit-rules').addEventListener('click', function () { SFX.click(); openSettings(this); });
   $('btn-start').addEventListener('click', function () {
     SFX.unlock(); SFX.click();
     var seats = save.setup[setupKind].map(function (x) { return x ? { type: x.type, level: x.level } : null; }), mode = setupMode;
     var offerTutorial = mode === 'classic' && !tutorialSeen();
     save.setup.mode[setupKind] = mode;
-    if (G && G.st.phase !== 'over') askConfirm('Start a new match?', 'Your saved match will be replaced.', 'Start', function () { startMatch(seats, mode, offerTutorial); });
-    else startMatch(seats, mode, offerTutorial);
+    if (G && G.st.phase !== 'over') askConfirm('Start a new match?', 'Your saved match will be replaced. Any unfinished local entry fee will be returned.', 'Start', function () { launchSetupMatch(seats, mode, offerTutorial, selectedEntryFee); });
+    else launchSetupMatch(seats, mode, offerTutorial, selectedEntryFee);
   });
   $('tutorial-start').addEventListener('click', function () { SFX.click(); beginTutorial(); });
   $('tutorial-intro-skip').addEventListener('click', function () { SFX.click(); closeTutorial(); });
@@ -2440,12 +3268,21 @@
   $('btn-m-resume').addEventListener('click', function () { SFX.click(); resumeFromMenu(); });
   $('btn-m-rules').addEventListener('click', function () { SFX.click(); openRules(G && G.st.mode === 'mystery' ? 'mystery' : G && G.st.mode === 'lucky' ? 'lucky' : G && ['quick','team','arrow','friendly'].indexOf(G.st.mode) >= 0 ? 'modes' : 'basics'); });
   $('btn-m-home').addEventListener('click', function () { SFX.click(); hide('menu'); showHome(); });
-  $('btn-m-restart').addEventListener('click', function () { SFX.click(); hide('menu'); askConfirm('Restart the match?', 'The current match starts again with the same players.', 'Restart', function () { startMatch(G.seats, G.mode); }); });
+  $('btn-m-restart').addEventListener('click', function () {
+    SFX.click(); hide('menu');
+    var seats = G.seats, mode = G.mode, fee = G.entryFee || 0, championshipStage = G.championshipStage;
+    askConfirm('Restart the match?', 'The current match starts again with the same players. Any unfinished local entry fee will be returned and charged again.', 'Restart', function () {
+      if (G && G.stakePaid > 0 && !G.stakeSettled) { save.coins += G.stakePaid; G.stakeSettled = true; }
+      startMatch(seats, mode, false, fee, championshipStage);
+    });
+  });
   $('btn-r-again').addEventListener('click', function () { leaveResult('again'); });
   $('btn-r-home').addEventListener('click', function () { leaveResult('home'); });
   $('btn-r-double').addEventListener('click', doubleCoins);
   $('btn-exit-match').addEventListener('click', function () { SFX.click(); openExitConfirmation(); });
   $('btn-stats').addEventListener('click', function () { SFX.unlock(); SFX.click(); renderStats(); show('stats'); });
+  $('btn-coins').addEventListener('click', function () { SFX.unlock(); SFX.click(); renderSkins(); show('skins'); });
+  if ($('btn-vault')) $('btn-vault').addEventListener('click', function () { SFX.click(); openVault(); });
   $('btn-skins').addEventListener('click', function () { SFX.unlock(); SFX.click(); renderSkins(); show('skins'); });
   $('btn-rules').addEventListener('click', function () { SFX.unlock(); SFX.click(); openRules('basics'); });
   if ($('btn-howto-home')) $('btn-howto-home').addEventListener('click', function () {
@@ -2456,19 +3293,23 @@
     var card = $('howto-card'); if (card) card.classList.toggle('is-open', open);
     if (open && card && card.scrollIntoView) {
       var r = card.getBoundingClientRect();
-      if (r.bottom > window.innerHeight) card.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      if (r.bottom > window.innerHeight) {
+        var reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        card.scrollIntoView({ block: 'nearest', behavior: reduceMotion ? 'auto' : 'smooth' });
+      }
     }
   });
   each($('rules-tabs').children, function (b) { b.addEventListener('click', function () { SFX.click(); openRules(b.dataset.tab); }); });
-  $('btn-settings').addEventListener('click', function () { SFX.unlock(); SFX.click(); syncSettingsUI(); show('settings'); });
-  $('btn-game-settings').addEventListener('click', function () { SFX.click(); syncSettingsUI(); show('settings'); });
+  $('btn-settings').addEventListener('click', function () { SFX.unlock(); SFX.click(); openSettings(this); });
+  $('btn-game-settings').addEventListener('click', function () { SFX.click(); openSettings(this); });
+  $('btn-export-backup').addEventListener('click', exportLocalBackup);
   each($('skin-tabs').children, function (b) { b.addEventListener('click', function () { skinTab = b.dataset.tab; SFX.click(); renderSkins(); }); });
-  each(document.querySelectorAll('[data-close]'), function (b) { b.addEventListener('click', function () { SFX.click(); hide(b.dataset.close); if (setupVisible()) renderSetup(); }); });
+  each(document.querySelectorAll('[data-close]'), function (b) { b.addEventListener('click', function () { SFX.click(); if (b.dataset.close === 'settings') closeSettings(true); else if (b.dataset.close === 'rules') closeRules(); else hide(b.dataset.close); if (setupVisible()) renderSetup(); }); });
   SETTINGS.forEach(function (k) {
     $('set-' + k).addEventListener('change', function () {
       save.settings[k] = $('set-' + k).checked; persist();
       if (k === 'sound') { SFX.setEnabled(save.settings.sound); SFX.unlock(); }
-      if (k === 'fast') document.documentElement.style.setProperty('--step-ms', stepMs() + 'ms');
+      if (k === 'fast') { document.documentElement.style.setProperty('--step-ms', stepMs() + 'ms'); renderMoveSpeed(); }
       if (k === 'undo' && !save.settings.undo && G) { G.undo = null; }
       if (k === 'timer' && G && !$('game').classList.contains('hidden') && !busy) { if (save.settings.timer) startTimer(); else stopTimer(); }
       if (G) render();
@@ -2479,7 +3320,7 @@
   each($('rule-style').children, function (b) { b.addEventListener('click', function () { if (G && G.online) return; save.rules.rollStyle = b.dataset.v; persist(); SFX.click(); syncSettingsUI(); if (setupVisible()) renderSetup(); }); });
   $('btn-privacy-options').addEventListener('click', function () { Ads.showPrivacyOptions(); });
   $('btn-reset').addEventListener('click', function () {
-    hide('settings');
+    closeSettings(false);
     askConfirm('Reset progress?', 'Coins, XP, skins, statistics and the saved match will be deleted.', 'Reset', function () {
       var resetData = defaults(); resetData.ad = save.ad;
       var resetResult = saveStore.reset(resetData);
@@ -2487,7 +3328,11 @@
         lastSaveError = { reason: resetResult.reason, stage: resetResult.stage };
         saveWriteFailed = true;
         var warning = $('save-warning');
-        warning.textContent = 'Reset failed. Your existing progress was not cleared. Check device storage and try again.';
+        warning.textContent = resetResult.reason === 'stale-write'
+          ? 'Reset cancelled. Another tab saved newer progress; reload this tab before trying again.'
+          : resetResult.recoveryRestored === false
+          ? 'Reset failed, and device storage could not restore every recovery copy. Check device storage before continuing.'
+          : 'Reset failed. Your existing progress was not cleared. Check device storage and try again.';
         warning.classList.remove('hidden');
         toast('Progress was not reset', 2400);
         return;
@@ -2507,6 +3352,31 @@
       else if (!e.shiftKey && document.activeElement === lastDialogButton) { e.preventDefault(); firstDialogButton.focus(); }
       return;
     }
+    if (isOpen('settings')) {
+      if (e.key === 'Escape') { e.preventDefault(); closeSettings(true); return; }
+      if (e.key === 'Tab') {
+        var controls = settingsFocusableControls();
+        if (!controls.length) { e.preventDefault(); $('settings-title').focus(); return; }
+        var first = controls[0], last = controls[controls.length - 1], active = document.activeElement;
+        if (e.shiftKey && (active === first || active === $('settings-title') || !$('settings').contains(active))) { e.preventDefault(); last.focus(); }
+        else if (!e.shiftKey && (active === last || !$('settings').contains(active))) { e.preventDefault(); first.focus(); }
+        return;
+      }
+      return;
+    }
+    if (isOpen('result') && !document.querySelector('.overlay:not(.hidden):not(#result)')) { // v1.8.7 (#111) focus trap
+      if (e.key === 'Tab') {
+        var resultDialog = $('result'), resultButtons = resultDialog.querySelectorAll('button:not([disabled]):not(.hidden)'), resultTitle = $('r-title');
+        if (!resultButtons.length) { e.preventDefault(); resultTitle.focus({ preventScroll: true }); }
+        else {
+          var firstResultButton = resultButtons[0], lastResultButton = resultButtons[resultButtons.length - 1];
+          if (!resultDialog.contains(document.activeElement)) { e.preventDefault(); (e.shiftKey ? lastResultButton : firstResultButton).focus(); }
+          else if (e.shiftKey && (document.activeElement === firstResultButton || document.activeElement === resultTitle)) { e.preventDefault(); lastResultButton.focus(); }
+          else if (!e.shiftKey && document.activeElement === lastResultButton) { e.preventDefault(); firstResultButton.focus(); }
+        }
+      }
+      return;
+    }
     if (!G || $('game').classList.contains('hidden') || paused) return;
     if (e.key === ' ' || e.key === 'Enter') {
       if (e.target && e.target.closest && e.target.closest('button, a, input, select, textarea')) return;
@@ -2519,7 +3389,7 @@
   });
   document.addEventListener('visibilitychange', function () {
     if (document.visibilityState !== 'visible') { if (G) { cancelFlow(); stopTimer(); layoutPieces(true); persist(); } }
-    else if (G && !$('game').classList.contains('hidden') && !paused && !isOpen('result')) { layoutPieces(true); render(); advance(); }
+    else if (G && !$('game').classList.contains('hidden') && !paused && !isOpen('result')) { lastOfflineTurnAnnouncement = ''; layoutPieces(true); render(); advance(); }
   });
   window.addEventListener('resize', function () { layout(); });
   if (window.ResizeObserver) new ResizeObserver(function () { layout(); }).observe($('stage'));
@@ -2535,7 +3405,7 @@
 
   // ---------------- boot ----------------
   SFX.setEnabled(save.settings.sound);
-  applySkin(); setCoins(); setLevel(); updateHome(); buildChat(); buildRulesEvents();
+  applySkin(); setCoins(); setLevel(); updateHome(); buildChat(); buildRulesEvents(); bindLocalRestore();
   if (loadResult.status === 'recovered') toast('Recovered your last safe save. Some recent moves may be missing.', 5000);
   // consent + SDK init only: no interstitial is ever shown on launch; the banner sits on the menu / game screens
   if (Ads) Ads.init().then(function () { syncSettingsUI(); Ads.showBanner(); });
@@ -2662,6 +3532,90 @@
     if (G) { G.undo = null; G.sel = null; }
   }
 
+
+  // ---------------- v1.8.1 Daily reward + challenge (cosmetic coins only) ----------------
+  function today() { return DAILY.localDate(new Date()); }
+  function dailyEvent(kind, n) {
+    if (G && G.tally && window.MatchSummary) window.MatchSummary.add(G.tally, kind, n);
+    if (!DAILY || !save.daily) return;
+    if (DAILY.record(save.daily, today(), kind, n)) setTimeout(function () { toast('Daily challenge complete! Claim it from Daily Reward.', 2600); }, 900);
+  }
+  function syncDailyCard() { var a = $('btn-daily'), b = $('btn-vs-ai'); if (!a || !b || !b.offsetHeight) return; a.style.minHeight = ''; a.style.minHeight = b.offsetHeight + 'px'; }
+  window.addEventListener('resize', function () { syncDailyCard(); });
+  function updateDailyDot() { syncDailyCard(); if (DAILY && $('daily-dot')) $('daily-dot').classList.toggle('hidden', !DAILY.hasPending(save.daily, today())); }
+  function renderDaily() {
+    var t = today(), st = DAILY.status(save.daily, t), cs = DAILY.challengeStatus(save.daily, t), html = '';
+    DAILY.REWARDS.forEach(function (c, i) {
+      var day = i + 1, cls = day < st.day || (st.claimedToday && day === st.day) ? 'got' : day === st.day ? 'now' : '';
+      html += '<div role="listitem" class="dcell ' + cls + (day === 7 ? ' big' : '') + '"><small>Day ' + day + '</small><span class="coin-ico"></span><b>' + c + '</b>' + (cls === 'got' ? '<i aria-label="claimed">✓</i>' : '') + '</div>';
+    });
+    $('daily-cal').innerHTML = html;
+    $('daily-msg').textContent = st.claimedToday ? 'Claimed Day ' + st.day + '. Come back tomorrow for Day ' + (st.day % 7 + 1) + '.' : (st.broken ? 'Streak reset — a day was missed. ' : '') + 'Day ' + st.day + ' reward: ' + st.reward + ' coins.';
+    $('daily-claim').disabled = !st.canClaim; $('daily-claim').textContent = st.canClaim ? 'Claim ' + st.reward : 'Claimed ✓';
+    $('daily-2x').classList.toggle('hidden', !DAILY.canDouble(save.daily, t, 'streak'));
+    $('chal-title').textContent = cs.title + ' · ' + cs.coins + ' coins';
+    $('chal-fill').style.width = Math.round(cs.progress / cs.goal * 100) + '%';
+    $('chal-prog').textContent = cs.progress + ' / ' + cs.goal + (cs.claimed ? ' · claimed ✓' : '');
+    $('chal-claim').disabled = !cs.done || cs.claimed; $('chal-claim').textContent = cs.claimed ? 'Claimed ✓' : cs.done ? 'Claim ' + cs.coins : 'In progress';
+    $('chal-2x').classList.toggle('hidden', !DAILY.canDouble(save.daily, t, 'challenge'));
+    setCoins(); updateDailyDot();
+  }
+  function openDaily() { if (!DAILY) return; renderDaily(); show('daily'); }
+  function dailyPay(coins, msg) { if (coins > 0) { save.coins += coins; persist(); SFX.dailyClaim(); toast(msg.replace('%', coins)); } renderDaily(); }
+  function dailyAd(which) {
+    SFX.click();
+    Ads.showRewarded(function () { dailyPay(DAILY.double(save.daily, today(), which), '+% bonus coins'); },
+      function () { toast('No ad available right now. Try again later.'); });
+  }
+  if ($('btn-daily')) {
+    $('btn-daily').addEventListener('click', function () { SFX.click(); openDaily(); });
+    $('daily-claim').addEventListener('click', function () { dailyPay(DAILY.claim(save.daily, today()).coins, '+% coins · streak saved'); });
+    $('chal-claim').addEventListener('click', function () { dailyPay(DAILY.claimChallenge(save.daily, today()).coins, '+% coins · challenge done'); });
+    $('daily-2x').addEventListener('click', function () { dailyAd('streak'); });
+    $('chal-2x').addEventListener('click', function () { dailyAd('challenge'); });
+    updateDailyDot();
+  }
+  // v1.8.7: rebuilt from PR #106 (Android system Back)
+  function handleNativeBack(event) {
+    var claimModal = $('community-claim-modal');
+    if (claimModal && !claimModal.classList.contains('hidden')) { $('community-claim-close').click(); return; }
+    if (isOpen('confirm')) { $('confirm-no').click(); return; }
+    if (isOpen('tutorial-intro')) { $('tutorial-intro-skip').click(); return; }
+    if (isOpen('tutorial-coach')) { $('tutorial-skip').click(); return; }
+
+    var closeButtons = document.querySelectorAll('.overlay:not(.hidden) [data-close]');
+    if (closeButtons.length) { closeButtons[closeButtons.length - 1].click(); return; }
+    if (isOpen('menu')) { $('btn-m-resume').click(); return; }
+    if (isOpen('result')) { $('btn-r-home').click(); return; }
+    if (isOpen('chat')) { $('btn-chat').click(); return; }
+
+    var howto = $('btn-howto-home');
+    if (howto && howto.getAttribute('aria-expanded') === 'true') { howto.click(); return; }
+    if (!$('game').classList.contains('hidden')) { $('btn-home').click(); return; }
+    if (!$('setup').classList.contains('hidden')) { $('btn-setup-back').click(); return; }
+    if (!$('online').classList.contains('hidden')) { $('online-back').click(); return; }
+    if (!$('community').classList.contains('hidden')) { $('community-back').click(); return; }
+
+    if (event && event.canGoBack) { window.history.back(); return; }
+    var app = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App;
+    if (app && typeof app.exitApp === 'function') {
+      try {
+        var exiting = app.exitApp();
+        if (exiting && typeof exiting.catch === 'function') exiting.catch(function () {});
+      } catch (e) {}
+    }
+  }
+
+  function installNativeBackButton() {
+    var app = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App;
+    if (!app || typeof app.addListener !== 'function') return;
+    try {
+      var listener = app.addListener('backButton', handleNativeBack);
+      if (listener && typeof listener.catch === 'function') listener.catch(function () {});
+    } catch (e) {}
+  }
+  installNativeBackButton();
+
   window.__cf = {
     get game() { return G; }, get save() { return save; }, get loadStatus() { return loadResult.status; }, logic: L, gate: gate,
     native: native, haptic: haptic,
@@ -2685,6 +3639,9 @@
     clearOnline: clearOnline,
     showOnlineBoard: showOnlineBoard,
     celebrateWin: celebrateWin,
+    openVault: openVault,
+    tip: tip, get tipShowing() { return tipShowing; }, dismissTip: dismissTip, resetTips: resetTips, landRipple: landRipple, persona: function (level) { return AI_PERSONA[level]; }, aiReact: function (k, s, c) { lastChat = [0, 0, 0, 0]; aiReact(k, s, c); }, fxBench: { capture: function (x, y) { var at = { x: x, y: y }; captureImpactFx(0, [{ seat: 1, piece: 0 }], at); killBurst(x, y, seatColor(0), seatColor(1)); floatAt(x, y - CELL * 0.6, 'Captured!', 'float-kill'); shake(); },
+      hop: function (x, y, k) { trailFx(x, y, save.tokenSkin, seatColor(0), k); hopStepFx(x, y, seatColor(0), 3); }, get live() { return $('fx').childElementCount; } }, get stepMs() { return stepMs(); }, setMoveSpeed: setMoveSpeed, get lowFx() { return lowFx(); },
     get celebration() { return window.CamelCelebration ? window.CamelCelebration.state : 'idle'; }
   };
 })();
