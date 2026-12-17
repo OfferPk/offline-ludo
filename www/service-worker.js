@@ -62,6 +62,7 @@ const SHELL_ASSETS = [
   './js/online-room-preferences.js',
   './js/online.js',
   './js/ludo-chess-discovery.js',
+  './js/guest-chess.js',
   './js/storage-protection.js'
 ];
 const STATIC_DESTINATIONS = new Set(['script', 'style', 'image', 'font', 'worker', 'sharedworker', 'manifest']);

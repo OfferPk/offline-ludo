@@ -169,6 +169,13 @@ seventyFive.halfmove = 149;
 const autoDraw = move(seventyFive, 62, 45);
 ok(autoDraw.phase === 'over' && autoDraw.result === 'draw_seventy_five_moves', 'the 75-move rule ends the game automatically');
 ok(Chess.insufficientMaterial(pos({ 60: 'K', 4: 'k' }).board), 'king versus king is insufficient material');
+
+const openingReply = Chess.chooseComputerMove(Chess.initialState());
+ok(openingReply && Chess.legalMoves(Chess.initialState(), openingReply.from).some(candidate => candidate.to === openingReply.to && (candidate.promotion || null) === (openingReply.promotion || null)), 'the local computer chooses a legal opening move from the shared Chess rules');
+const hangingQueen = pos({ 0: 'r', 7: 'k', 56: 'Q', 63: 'K' }, 1);
+const tacticalReply = Chess.chooseComputerMove(hangingQueen);
+ok(tacticalReply && tacticalReply.from === 0 && tacticalReply.to === 56, 'the local computer takes a safely capturable queen');
+ok(Chess.chooseComputerMove(mate) === null, 'the local computer does not move after checkmate');
 const lastMinorCapture = pos({ 60: 'K', 4: 'k', 12: 'b', 21: 'B' }, 1);
 const deadMaterial = move(lastMinorCapture, 12, 21);
 ok(deadMaterial.phase === 'over' && deadMaterial.result === 'draw_insufficient_material', 'capturing the last opposing minor piece automatically records the dead-material draw');
