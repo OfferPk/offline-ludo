@@ -191,3 +191,96 @@
   }
   .online-chess-square { min-height: 0; }
 }
+
+/* Chess discovery polish: the v1.5.6 block above is unconditional, so it
+   silently overrides the <=370px sizing (44px mark in a 36px grid column,
+   80px min-height, 16px/11px copy). Re-assert the small-phone sizes here,
+   after it, and fix the remaining contrast / safe-area / motion gaps. */
+#home .home-chess-launch-copy small { color: #cbd3df; }
+.home-chess-launch-arrow { transition: transform .15s ease; }
+
+@media (hover: hover) and (pointer: fine) {
+  #home .home-chess-launch:hover .home-chess-launch-arrow { transform: translateX(2px); }
+}
+/* Touch taps leave :hover stuck on; keep the lift for real pointers only. */
+@media (hover: none) {
+  #home .home-chess-launch:hover { transform: none; }
+}
+
+@media (max-width: 900px) {
+  /* Board stays capped at 560px; let the info column use the tablet width. */
+  .online-chess-info { width: min(100%, 620px); justify-self: center; }
+  /* Restore the stronger check cue the flat overlay above replaced. */
+  .online-chess-square.is-check {
+    background-image: radial-gradient(circle, rgba(255, 70, 70, .62), rgba(255, 70, 70, .22) 72%);
+    box-shadow: inset 0 0 0 3px rgba(255, 90, 80, .9);
+  }
+  .online-chess-square.is-check.last-from,
+  .online-chess-square.is-check.last-to {
+    background-image:
+      radial-gradient(circle, rgba(255, 70, 70, .62), rgba(255, 70, 70, .22) 72%),
+      linear-gradient(rgba(255, 220, 81, .3), rgba(255, 220, 81, .3));
+  }
+}
+
+@media (max-width: 600px) {
+  /* Notch can be on either side in landscape; pad each side from its own inset. */
+  .online-chess-screen {
+    padding-left: max(8px, env(safe-area-inset-left, 0px));
+    padding-right: max(8px, env(safe-area-inset-right, 0px));
+  }
+  .online-chess-brand small { font-size: 10px; }
+  /* Promotion choices and match actions: comfortable 48px tap targets,
+     two promotion buttons per row instead of a cramped single row. */
+  .online-chess-promotion { gap: 8px; }
+  .online-chess-promotion button { flex: 1 1 calc(50% - 4px); min-height: 48px; }
+  .online-chess-actions .btn { min-height: 48px; }
+}
+
+@media (max-width: 370px) {
+  #home .home-chess-launch {
+    min-height: 72px;
+    grid-template-columns: 38px minmax(0, 1fr) 10px;
+    gap: 9px;
+    padding: 10px 11px;
+  }
+  #home .home-chess-launch-mark { width: 38px; height: 38px; border-radius: 11px; }
+  #home .home-chess-launch-mark span { font-size: 24px; }
+  #home .home-chess-launch-copy b { font-size: 15px; }
+  /* 9px was hard to read; 10.5px still fits 320px with room to wrap. */
+  #home .home-chess-launch-copy small { font-size: 10.5px; line-height: 1.3; }
+  .online-chess-screen {
+    padding-left: max(6px, env(safe-area-inset-left, 0px));
+    padding-right: max(6px, env(safe-area-inset-right, 0px));
+  }
+  .online-chess-board-column { width: min(100%, calc(100vw - 12px)); }
+  .online-chess-board { width: min(100%, calc(100vw - 20px)); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* Removing the transition alone still let hover/active transforms jump. */
+  #home .home-chess-launch,
+  #home .home-chess-launch:hover,
+  #home .home-chess-launch:active,
+  .home-chess-launch-arrow { transition: none; transform: none; }
+  .online-chess-square,
+  .online-chess-piece { transition: none; animation: none; }
+}
+
+@media (forced-colors: active) {
+  #home .home-chess-launch {
+    border: 1px solid ButtonText;
+    background: Canvas;
+    color: CanvasText;
+    box-shadow: none;
+    backdrop-filter: none;
+  }
+  #home .home-chess-launch-mark { border-color: ButtonText; background: Canvas; color: CanvasText; box-shadow: none; }
+  #home .home-chess-launch-copy b,
+  #home .home-chess-launch-copy small,
+  .home-chess-launch-arrow { color: CanvasText; }
+  #home .home-chess-launch:focus-visible { outline-color: Highlight; }
+  .online-chess-square.is-selected { outline: 3px solid Highlight; outline-offset: -3px; }
+  .online-chess-square.is-legal::after { background: CanvasText; }
+  .online-chess-square.is-capture.is-legal::after { border-color: Highlight; background: transparent; }
+}
