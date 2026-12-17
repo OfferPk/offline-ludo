@@ -1540,7 +1540,7 @@ html[dir="rtl"] .howto-open[aria-expanded="true"] .howto-open-chevron { transfor
 body.online-classic-board #online-match-retry:not(.hidden) { position: fixed; z-index: 40; left: 12px; bottom: 16px; }
 @media (max-height: 720px) {
   #home .home-actions { --card-h: 96px; --card-gap: 8px; }
-  #home .howto-open { min-height: 49px; padding-top: 7px; padding-bottom: 7px; }
+  #home .howto-open { min-height: 49px; padding: 6px 13px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .howto-card, .howto-open-chevron { transition: none; }
@@ -1938,3 +1938,172 @@ body.light .mode-daily .mode-card-icon { color: #b0208f; }
 body.light .daily-dot { color: #0a7f95; }
 body.light .dcell { border-color: rgba(176,32,143,.35); background: rgba(176,32,143,.06); }
 body.light .daily-chal { border-color: rgba(10,127,149,.35); }
+
+/* ---------------- CSS slot 1: responsive / tap-target / overflow polish ----------------
+   Appended overrides only (same selectors, later cascade) so the established look,
+   board geometry (--bs/--cell from JS) and grep-based tests stay intact.
+   Goals: 320/360/768px fit, >=44px tap targets, no clipping, visible focus,
+   hover only where hover exists, reduced-motion + forced-colors respected. */
+
+/* Media never forces horizontal overflow. */
+img, svg, video, canvas { max-width: 100%; }
+body { min-height: 100dvh; }
+
+/* Visible keyboard focus everywhere (several controls had none). */
+button:focus-visible, a:focus-visible, select:focus-visible,
+input:focus-visible, textarea:focus-visible, summary:focus-visible,
+[tabindex]:focus-visible {
+  outline: 3px solid #9ad9ff; outline-offset: 2px;
+}
+body.light button:focus-visible, body.light a:focus-visible,
+body.light select:focus-visible, body.light input:focus-visible,
+body.light textarea:focus-visible, body.light summary:focus-visible,
+body.light [tabindex]:focus-visible { outline-color: #1d5f96; }
+.token-die-v:focus-visible, .token-die-x:focus-visible {
+  outline: 3px solid #9ad9ff; outline-offset: 2px;
+}
+
+/* --- Tap targets: at least 44px tall (visual size kept where space is tight) --- */
+.icon-btn { width: 44px; height: 44px; flex: none; }
+.coin-wallet { min-height: 44px; }
+.btn { min-height: 44px; }
+.home-row .btn, #home .home-row .btn { min-height: 44px; }
+.home-link {
+  display: inline-flex; align-items: center; min-height: 44px; padding-inline: 10px;
+}
+.seat-options button, .seat .seat-options button { min-height: 44px; }
+.seg button, #mode-seg button, .presets button, .tabs button { min-height: 44px; }
+.championship-entry select, .stake-picker select { min-height: 44px; }
+.tool { height: 44px; }
+.exit-match { height: 44px; }
+.skin .btn { min-height: 44px; }
+.community-tab, .community-claim-button, .community-dialog .panel-actions .btn,
+.community-week-fixture select, .referral-preview-toggle, .referral-retry,
+.referral-more-states select, .theme-action-button { min-height: 44px; }
+.referral-more-states summary {
+  display: flex; align-items: center; min-height: 44px; padding-block: 6px;
+}
+.online-screen input, .online-screen select,
+.online-profile-form button, .online-join-row button, .online-invite-row button,
+.online-championship-controls button, .online-championship-actions button,
+.online-match-moves button, .online-chess-actions .btn { min-height: 44px; }
+.online-signout { min-height: 44px !important; }
+.local-room-step .btn, .local-signal-actions .btn { min-height: 44px; }
+.tutorial-done { min-height: 44px; }
+.tutorial-skip { min-width: 44px; min-height: 44px; }
+.chat-phrases button { min-height: 44px; }
+.chat-emotes button { min-height: 44px; }
+.row { min-height: 48px; }
+
+/* Small in-pod / on-board controls: keep the visual chip, grow the hit area to
+   ~44px with a transparent pseudo-element so pods and the die picker don't move. */
+.chip-v { position: relative; }
+.chip-v::after { content: ""; position: absolute; inset: -12px -4px; }
+.token-die-v, .token-die-x { position: relative; }
+.token-die-v::after { content: ""; position: absolute; inset: -5px; border-radius: 50%; }
+.token-die-x::after { content: ""; position: absolute; inset: -9px; border-radius: 50%; }
+
+/* --- Overflow / clipping guards --- */
+.pods, .toolbar { max-width: 100%; }
+#board-wrap { width: min(var(--bs), 100%); height: auto; aspect-ratio: 1 / 1; }
+.bubble {
+  max-width: min(170px, calc(100vw - 24px));
+  white-space: normal; overflow-wrap: anywhere; line-height: 1.3;
+}
+.panel { max-width: calc(100vw - 24px); max-height: calc(100dvh - 32px); }
+.chat { max-width: calc(100vw - 12px); }
+.championship-bracket > div, .championship-bracket > div > span { min-width: 0; overflow-wrap: anywhere; }
+.pname, .plvl { max-width: 100%; }
+.setup-body, .online-body, .community-panel, .panel { scrollbar-gutter: stable; }
+
+/* Form fields at 16px on phones/tablets stop focus auto-zoom shifting layout. */
+@media (max-width: 768px) {
+  .online-screen input, .online-screen select,
+  .championship-entry select, .stake-picker select,
+  .community-week-fixture select, .referral-more-states select,
+  .community-phone-input { font-size: 16px; }
+}
+
+/* Touch devices: no sticky hover lift after a tap. */
+@media (hover: none) {
+  .mode-card:hover, .community-launch:hover, .online-launch:hover {
+    transform: none;
+  }
+  .token-die-v:hover { transform: none; filter: none; }
+}
+
+/* --- Small phones: 360px and down (covers 320px) --- */
+@media (max-width: 360px) {
+  #home { padding-left: 14px; padding-right: 14px; }
+  .home-dock { width: min(440px, calc(100vw - 28px)); }
+  #home .home-main { gap: 10px; }
+  .home-actions, .home-row { gap: 8px; }
+  #home .mode-card { min-height: 94px; padding: 10px; }
+  .mode-card-title { font-size: 13px; }
+  .mode-card-subtitle { font-size: 9.5px; }
+  .topbar { padding-inline: 6px; gap: 4px; }
+  .topbar h2 { font-size: 16px; }
+  .overlay { padding: 12px; }
+  .panel { padding: 14px; border-radius: 16px; }
+  .championship-bracket { gap: 3px; }
+  .championship-bracket > i { font-size: 14px; }
+  .chat { bottom: 52px; padding: 8px; }
+  .chat-emotes { grid-template-columns: repeat(4, 1fr); }
+}
+
+/* --- Very small phones: 320px --- */
+@media (max-width: 340px) {
+  #home { padding-left: 12px; padding-right: 12px; }
+  .logo h1 { font-size: 30px; }
+  .logo .tag { letter-spacing: .24em; font-size: 11px; }
+  .coins { font-size: 14px; padding-inline: 8px 10px; }
+  .coin-wallet-action { display: none; }
+  .turn-label .mode-tag { display: none; }
+  .pod { padding: 4px; gap: 4px; }
+  .avatar { width: 34px; height: 34px; }
+  .avatar .av { width: 25px; height: 25px; }
+  .tring { left: -4px; top: -4px; width: 42px; height: 42px; }
+  .pname { font-size: 12px; }
+  .chip-v { min-width: 17px; height: 17px; line-height: 17px; font-size: 10.5px; padding: 0 3px; }
+  .chips { gap: 2px; min-height: 17px; }
+  .tool { min-width: 56px; padding: 0 7px; }
+  .hint { font-size: 11.5px; }
+  .seat-list { gap: 6px; }
+  .setup-body { padding-inline: 10px; }
+}
+
+/* --- Tablets / large phones: 700px+ (covers 768px) --- */
+@media (min-width: 700px) {
+  .home-actions, .home-row, .community-launch, .online-launch,
+  .championship-launch { width: min(560px, 100%); }
+  .home-dock { width: min(560px, calc(100vw - 44px)); }
+  #home .mode-card { min-height: 118px; padding: 14px; }
+  .mode-card-title { font-size: 15px; }
+  .mode-card-subtitle { font-size: 11px; }
+  .panel { width: min(420px, 100%); }
+  .panel.wide { width: min(540px, 100%); }
+  .bubble { max-width: 220px; }
+}
+
+/* Short landscape phones: keep the game chrome compact so the board keeps room. */
+@media (max-height: 500px) and (orientation: landscape) {
+  .topbar { min-height: 48px; padding-top: 2px; padding-bottom: 2px; }
+  #stage { gap: 3px; padding-bottom: 2px; }
+}
+
+/* --- Motion + contrast preferences (final word, after every block above) --- */
+@media (prefers-reduced-motion: reduce) {
+  .pod.active, .pdice.ready, .pdice.ready::before, .turn-banner.is-mine,
+  .pc.is-turn::before, .pc.sel::before, .tile.boost, .tile.chaos,
+  .bubble.on, .panel, .chat, .token-die-card {
+    animation: none !important;
+  }
+  html { scroll-behavior: auto !important; }
+}
+@media (forced-colors: active) {
+  .btn, .mode-card, .icon-btn, .tool, .exit-match, .chip-v, .pdice,
+  .seat-options button, .seg button, .tabs button {
+    border: 1px solid ButtonText;
+  }
+  .pod.active, .pc.is-turn::before, .pc.sel::before { outline: 2px solid Highlight; }
+}

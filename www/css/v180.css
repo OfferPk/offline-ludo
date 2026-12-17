@@ -20,11 +20,14 @@
 @keyframes ring-breathe { 0%, 100% { transform: scale(.97); opacity: .95; } 50% { transform: scale(1.03); opacity: .7; } }
 .pc.done::after { box-shadow: none; border-color: rgba(255,220,120,.45); }
 .pc.is-shielded { box-shadow: 0 0 0 2px #8fe0ff, 0 3px 6px rgba(0,0,0,.35); }
+.pc.is-vine { box-shadow: 0 0 0 2px #d4af37, 0 0 10px 2px rgba(63,174,90,.8), 0 3px 6px rgba(0,0,0,.35); }
 /* ---- skin layers ---- */
 .pc .sk-band { fill: var(--pcband, var(--pc)); stroke: var(--pcrim2); stroke-width: .45; }
 .pc .sk-band-hi { fill: none; stroke: var(--pcbandhi, #fff); stroke-width: .5; opacity: .7; stroke-linecap: round; }
 .pc[data-skin="classic"] .sk-band { fill-opacity: .55; }
 .pc .sk-crown { fill: #ffd34d; stroke: #8a5c0c; stroke-width: .35; stroke-linejoin: round; }
+.pc .sk-vine { fill: none; stroke: #3fae5a; stroke-width: .6; stroke-linecap: round; stroke-linejoin: round; }
+.pc .sk-laurel { fill: none; stroke: #ffd34d; stroke-width: .4; stroke-linecap: round; }
 .pc .sk-crown-gem { fill: var(--pcband, #e33); stroke: #fff6c8; stroke-width: .2; }
 .pc .sk-filigree { fill: none; stroke: #ffe28a; stroke-width: .4; opacity: .85; stroke-linecap: round; }
 .pc .sk-facet { fill: none; stroke: #fff; stroke-width: .32; opacity: .55; stroke-linejoin: round; }
@@ -211,3 +214,76 @@ body.light .history-item{background:rgba(0,0,0,.04);border-color:rgba(0,0,0,.1)}
 .history-head .btn{width:auto;flex:0 0 auto;padding:6px 12px;margin:0}
 .history-head .btn:disabled{opacity:.45}
 .history-filter{margin:0 0 8px;flex:none}
+
+/* ---- CSS polish pass: focus, touch targets, contrast, small screens, low-fx ---- */
+/* Keyboard focus for every interactive element this file styles (house ring, as in style.css). */
+.vault-row .btn:focus-visible, .tskin .btn:focus-visible, .r-daily:focus-visible,
+.fee-explainer summary:focus-visible, .tip-card .btn:focus-visible,
+.history-head .btn:focus-visible, .history-filter button:focus-visible,
+#settings .reset-tips-row .btn:focus-visible, #settings .move-speed-row .seg button:focus-visible {
+  outline: 3px solid #9ad9ff; outline-offset: 2px;
+}
+body.light .vault-row .btn:focus-visible, body.light .tskin .btn:focus-visible, body.light .r-daily:focus-visible,
+body.light .fee-explainer summary:focus-visible, body.light .tip-card .btn:focus-visible,
+body.light .history-head .btn:focus-visible, body.light .history-filter button:focus-visible,
+body.light #settings .reset-tips-row .btn:focus-visible, body.light #settings .move-speed-row .seg button:focus-visible {
+  outline-color: #1d5f96;
+}
+/* Comfortable touch targets (were ~32-40px tall). */
+.vault-row .btn, .tip-card .btn, .r-daily, .history-head .btn,
+#settings .reset-tips-row .btn, #settings .move-speed-row .seg button { min-height: 44px; }
+.fee-explainer summary { min-height: 44px; }
+.r-daily { transition: transform .08s ease, border-color .15s ease, background .15s ease; }
+.r-daily:active { transform: scale(.99); }
+/* Selected vault row keeps its rarity stripe (border-color was repainting the left edge accent). */
+.vault-row.on { border-left-color: var(--rar, var(--accent)); background: color-mix(in srgb, var(--accent) 7%, var(--surface)); }
+body.light .vault-row.on { border-left-color: var(--rar, var(--accent)); }
+/* Rarity colours were tuned for the dark theme; darken them on light so chips/stripes stay readable. */
+body.light .vault-row.r-common { --rar: #5b6675; } body.light .vault-row.r-rare { --rar: #1668b4; }
+body.light .vault-row.r-epic { --rar: #7434c9; } body.light .vault-row.r-legendary { --rar: #96600a; }
+body.light .vault-row.r-mythic { --rar: #b81d6b; }
+/* Dimmed secondary text was dropping under comfortable contrast. */
+.r-chip { opacity: .88; }
+.history-copy small { opacity: .85; }
+.m-stars i { color: rgba(255,255,255,.38); }
+body.light .m-stars i { color: rgba(0,0,0,.32); }
+.practice-note { line-height: 1.45; }
+.vault-name { flex-wrap: wrap; min-width: 0; }
+.vault-info { overflow-wrap: break-word; }
+/* Scrolling lists should not chain-scroll the panel behind them. */
+.vault-list, .history-list { overscroll-behavior: contain; scrollbar-gutter: stable; }
+.tip-card { left: max(12px, env(safe-area-inset-left, 0px)); right: max(12px, env(safe-area-inset-right, 0px)); }
+/* Low-end mode: stop the infinite decorative loops. The legal-token ring-breathe is a
+   functional move cue, not decoration, so it keeps breathing even on low-end devices. */
+body.lowfx .pc .sk-flame, body.lowfx .pc .sk-flame-core, body.lowfx .pc .sk-stars, body.lowfx .pc .sk-prism,
+body.lowfx .pc .sk-circuit, body.lowfx .pc .sk-sweep, body.lowfx .pc .jugnu, body.lowfx .pc .gem-core { animation: none !important; }
+body.lowfx .pc .sk-sweep { opacity: 0; }
+/* Small phones: the vault row (preview + info + nowrap stats + button) was cramped at 320/360px. */
+@media (max-width: 380px) {
+  .vault-row { gap: 8px; padding: 8px; }
+  .vault-prev { width: 48px; height: 64px; flex-basis: 48px; border-radius: 12px; }
+  .vault-prev .pc-prev { width: 34px; height: 56px; }
+  .vault-row .btn { min-width: 72px; padding: 8px; }
+  .vault-stats { flex-wrap: wrap; white-space: normal; gap: 4px 8px; }
+  .vault-link-row { flex-wrap: wrap; }
+  .history-item { grid-template-columns: 36px 1fr auto; gap: 8px; padding: 8px; }
+  .r-summary { gap: 4px; }
+  .r-chip { padding: 6px 1px; } .r-chip b { font-size: 15px; }
+  .tip-card { padding: 10px 12px; }
+}
+/* Wider screens: cap list growth so panels stay balanced at 768px+. */
+@media (min-width: 700px) {
+  .vault-list { max-height: min(64vh, 560px); }
+  .history-list { max-height: 340px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .r-daily { transition: none; } .r-daily:active { transform: none; }
+  .vault-list, .history-list { scroll-behavior: auto; }
+}
+/* Forced-colours (Windows HC): box-shadow rings vanish, so restate selection as outlines. */
+@media (forced-colors: active) {
+  .pc.is-turn::before, .pc.sel::before { outline: 2px solid Highlight; outline-offset: 1px; }
+  .vault-row.on, .r-chip.on { outline: 2px solid Highlight; outline-offset: -2px; }
+  .rarity-chip { border-color: ButtonText; color: ButtonText; }
+  .m-stars i.on { color: Highlight; }
+}
