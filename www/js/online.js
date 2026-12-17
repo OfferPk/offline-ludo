@@ -44,6 +44,8 @@
   var onlineChampionshipSequence = 0;
   var sdkLoading = null;
   var nativeCallbackConfigured = false;
+  var authSessionGeneration = 0;
+  var staleRoomJoinResult = Object.freeze({});
   var pendingInvite = new URLSearchParams(window.location.search).get('room') || sessionStorage.getItem('crossfour.online.pending-invite') || '';
   var handlingPendingInvite = false;
   var pendingInviteAttemptUserId = '';
@@ -493,7 +495,35 @@
   function chessSeatName(room, seat) {
     return (Number(seat) === 0 ? 'Red' : 'Blue') + ' · ' + chessPlayerName(room, seat);
   }
+  function renderChessNewRoomAction(state, room) {
+    var completed = !!(room && room.mode === 'ludo_chess' && state && state.phase === 'over');
+    var button = $('online-chess-new-room');
+    button.classList.toggle('hidden', !completed);
+    button.disabled = !client || !currentUser || !!createNewChessRoom.pending;
+    button.textContent = createNewChessRoom.pending ? 'Creating Chess room…' : 'Create another Chess room';
+    button.setAttribute('aria-busy', String(!!createNewChessRoom.pending));
+    $('online-chess-next-game-note').classList.toggle('hidden', !completed);
+  }
+  function initializeChessNewRoomActions() {
+    var actions = $('online-chess-actions');
+    if (!actions || $('online-chess-new-room')) return;
+    var button = document.createElement('button');
+    button.id = 'online-chess-new-room';
+    button.className = 'btn primary hidden';
+    button.type = 'button';
+    button.textContent = 'Create another Chess room';
+    button.setAttribute('aria-busy', 'false');
+    button.setAttribute('aria-describedby', 'online-chess-next-game-note');
+    button.addEventListener('click', createNewChessRoom);
+    var note = document.createElement('p');
+    note.id = 'online-chess-next-game-note';
+    note.className = 'online-mode-note hidden';
+    note.textContent = "Creates a fresh two-player invite room. Share its link to play again; this game's result stays in your history.";
+    actions.appendChild(button);
+    actions.insertAdjacentElement('afterend', note);
+  }
   function renderChessDrawControls(state, room, isSynchronized) {
+    renderChessNewRoomAction(state, room);
     var offer = room.matchState && room.matchState.draw_offer || null;
     var member = room.roster.find(function (candidate) { return candidate.user_id === (currentUser && currentUser.id); });
     var isActive = room.status === 'active' && state.phase === 'active';
@@ -524,6 +554,9 @@
     return state.winner === 0 || state.winner === 1 ? text + ' · ' + chessSeatName(room, state.winner) + ' wins' : text;
   }
   function chessStateAnnouncement(state, room, previousState, previousOffer, currentOffer) {
+    if (window.SFX && typeof window.SFX.incomingChessMove === 'function') {
+      window.SFX.incomingChessMove(previousState, state, room, currentUser && currentUser.id);
+    }
     if (state.phase === 'over') return chessResultLabel(state, room);
     if (currentOffer && !previousOffer) return 'Draw offer from ' + chessSeatName(room, Number(currentOffer.offered_by)) + '. ' + chessSeatName(room, state.turn) + ' to move.';
     if (previousOffer && !currentOffer && previousState && JSON.stringify(previousState.last_move) === JSON.stringify(state.last_move)) {
@@ -653,6 +686,25 @@
       onlineBody.removeAttribute('aria-hidden'); onlineTopbar.removeAttribute('aria-hidden');
     }
   }
+  function createNewChessRoom() {
+    var state = currentRoom && currentRoom.matchState && currentRoom.matchState.state;
+    if (!client || !currentUser || !currentRoom || currentRoom.mode !== 'ludo_chess' || !state || state.phase !== 'over' || createNewChessRoom.pending) return;
+    createNewChessRoom.pending = true;
+    renderMatch();
+    announce('Creating a fresh two-player Chess invite room…');
+    callRpc('create_room', { p_mode: 'ludo_chess', p_capacity: 2 })
+      .then(function (result) { return attachRoom(result); })
+      .then(function () {
+        if (currentRoom && currentRoom.mode === 'ludo_chess' && currentRoom.status === 'waiting') {
+          announce('New Chess room created. Copy the invite link to share it.');
+        }
+      })
+      .catch(function (error) { announce('Could not create a new Chess room: ' + errorText(error), true); })
+      .finally(function () {
+        createNewChessRoom.pending = false;
+        renderMatch();
+      });
+  }
   function chooseChessSquare(index, state, isMyTurn) {
     if (!isMyTurn || state.phase !== 'active' || pendingMatchAction || pendingChessPromotion || roomConnectionState !== 'connected' || !window.LudoChess) return;
     var matching = selectedChessMoves.find(function (move) { return move.to === index; });
@@ -719,7 +771,7 @@
       : 'Standard chess rules · Red pieces move first · Select a piece, then a highlighted square.';
     celebrateChessWin(state, room);
     $('online-chess-claim-draw').classList.toggle('hidden', state.phase !== 'active' || !isMyTurn || pendingMatchAction || !chess.canClaimDraw(state));
-    $('online-chess-resign').classList.toggle('hidden', state.phase !== 'active' || !isMyTurn || !!pendingMatchAction);
+    $('online-chess-resign').classList.toggle('hidden', state.phase !== 'active' || !!pendingMatchAction);
     $('online-chess-promotion').classList.toggle('hidden', !pendingChessPromotion || !!pendingMatchAction);
     board.replaceChildren();
     for (var row = 0; row < 8; row++) {
@@ -1207,6 +1259,7 @@
     historyChannel.userId = userId;
   }
   function attachRoom(result) {
+    if (result === staleRoomJoinResult) return null;
     if (!result.room_id) throw new Error('The server did not return a room ID.');
     if (currentRoomId !== result.room_id) {
       roomRestoreSequence++;
@@ -1625,6 +1678,7 @@
     var oldUserId = currentUser && currentUser.id;
     var nextUserId = nextUser && nextUser.id;
     var identityChanged = oldUserId !== nextUserId;
+    if (identityChanged) authSessionGeneration++;
     if (event === 'PASSWORD_RECOVERY') recoveryMode = true;
     else if (event === 'SIGNED_OUT') recoveryMode = false;
     if (oldUserId && oldUserId !== nextUserId) {
@@ -1659,6 +1713,23 @@
     client = window.supabase.createClient(config.url, config.publishableKey, {
       auth: { flowType: 'pkce', autoRefreshToken: true, persistSession: true, detectSessionInUrl: !isNative() }
     });
+    var originalRpc = client.rpc.bind(client);
+    client.rpc = function (name, args) {
+      if (name !== 'join_room') return originalRpc(name, args);
+      var requestUserId = currentUser && currentUser.id;
+      var requestGeneration = authSessionGeneration;
+      var request;
+      try { request = originalRpc(name, args); } catch (error) { return Promise.reject(error); }
+      function isStale() {
+        return !currentUser || currentUser.id !== requestUserId || authSessionGeneration !== requestGeneration;
+      }
+      return Promise.resolve(request).then(function (result) {
+        return isStale() ? { data: staleRoomJoinResult, error: null } : result;
+      }, function (error) {
+        if (isStale()) return { data: staleRoomJoinResult, error: null };
+        throw error;
+      });
+    };
     renderAccount();
     client.auth.onAuthStateChange(applyAuthSession);
     client.auth.getSession().then(function (result) {
@@ -1692,6 +1763,7 @@
   }
   function initialize() {
     bindEvents();
+    initializeChessNewRoomActions();
     renderAccount();
     configureNativeCallback();
     if (!isConfigured()) {
