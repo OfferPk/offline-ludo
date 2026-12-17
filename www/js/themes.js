@@ -21,7 +21,12 @@
     { id: 'aurora', name: 'Aurora', price: 400, dark: true,
       bg: '#0a0f1f', page: '#0e1428', board: '#121a33', cell: '#1a2446', cellEdge: '#2b3a6a', ink: '#e6ecff', muted: '#8f9bc4', center: '#16204a',
       seats: ['#ff5d8f', '#27e0b3', '#ffd166', '#5c8bff'], glow: true },
-
+    { id: 'midnight', name: 'Midnight', price: 0, dark: true,
+      bg: '#06080f', page: '#0b0e16', board: '#121722', cell: '#1e2636', cellEdge: '#3a4458', ink: '#f5f8fc', muted: '#9aa6bb', center: '#171d2a',
+      seats: ['#ff5f52', '#22d4a8', '#ffc453', '#6aa8ff'] },
+    { id: 'timber', name: 'Classic Wood', price: 0, dark: false,
+      bg: '#5f4328', page: '#745334', board: '#b9844f', cell: '#f7e8cb', cellEdge: '#9a6b38', ink: '#2a1b10', muted: '#6f5436', center: '#e4c693',
+      seats: ['#c23c2e', '#1f8051', '#d68c14', '#215394'] },
     { id: 'galaxy', name: 'Galaxy', price: 600, dark: true,
       bg: '#0b0b1d', page: '#12132a', board: '#1b1d3b', cell: '#25294d', cellEdge: '#454976', ink: '#f0efff', muted: '#a5a8d1', center: '#202448', glow: true,
       seats: ['#ff675f', '#34d7a0', '#ffd166', '#5a91ff'] },
@@ -58,6 +63,14 @@
     { id: 'cosmic', name: 'Cosmic', price: 1200, dark: true,
       bg: '#090918', page: '#111127', board: '#191a38', cell: '#232649', cellEdge: '#383d70', ink: '#f4f1ff', muted: '#a3a5c9', center: '#1c2043', glow: true,
       seats: ['#ff5f64', '#27d59b', '#ffd05a', '#5e8fff'] },
+
+    // v1.9.2 original themes
+    { id: 'monsoon', name: 'Monsoon', price: 550, dark: true,
+      bg: '#0b1a1f', page: '#10242b', board: '#173540', cell: '#22495a', cellEdge: '#3f7488', ink: '#e9fbff', muted: '#9cc3cf', center: '#1b3f4d', glow: true,
+      seats: ['#ff6a5c', '#2fd6a7', '#ffcf4f', '#58a6ff'] },
+    { id: 'kite-festival', name: 'Kite Festival', price: 600, dark: false,
+      bg: '#cfe7f7', page: '#e3f2fb', board: '#fffaf0', cell: '#ffffff', cellEdge: '#f0cf9c', ink: '#24303d', muted: '#6f7f8f', center: '#fde9c4',
+      seats: ['#e24a5a', '#14946b', '#e09312', '#2f63d6'] },
 
     { id: 'champion', name: 'Champion', price: 0, unlock: 'wins', threshold: 50, dark: true,
       bg: '#21170a', page: '#2d2110', board: '#46361d', cell: '#5f4a26', cellEdge: '#927641', ink: '#fff5d9', muted: '#d1b779', center: '#56411f', glow: true,

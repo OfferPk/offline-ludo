@@ -17,6 +17,12 @@
   var selectedChessSquare = -1;
   var selectedChessMoves = [];
   var pendingChessPromotion = null;
+  var chessPlayViewDismissed = false;
+  var chessMoveHistoryCache = { roomId: '', version: null, rows: [], captures: [] };
+  var chessAnnouncementRoomId = '';
+  var chessAnnouncementVersion = null;
+  var chessAnnouncementState = null;
+  var chessAnnouncementDrawOffer = null;
   var capacityBeforeChess = '2';
   var recoveryMode = false;
   var roomChannel = null;
@@ -31,6 +37,11 @@
   var profileChannel = null;
   var historyChannel = null;
   var client = null;
+  var onlineStakesEnabled = false;
+  var onlineChampionshipsEnabled = false;
+  var onlineChampionship = null;
+  var onlineChampionshipBusy = false;
+  var onlineChampionshipSequence = 0;
   var sdkLoading = null;
   var nativeCallbackConfigured = false;
   var pendingInvite = new URLSearchParams(window.location.search).get('room') || sessionStorage.getItem('crossfour.online.pending-invite') || '';
@@ -68,6 +79,123 @@
   }
   function modeLabel(mode) {
     return mode === 'ludo_chess' ? 'Ludo Chess' : String(mode || 'classic').charAt(0).toUpperCase() + String(mode || 'classic').slice(1);
+  }
+  function roomSelectColumns() {
+    return 'id,created_by,mode,capacity,status,updated_at' + (onlineStakesEnabled ? ',entry_fee' : '') + (onlineChampionshipsEnabled ? ',championship_match' : '');
+  }
+  function selectedOnlineEntryFee() {
+    if (!onlineStakesEnabled || $('online-mode').value !== 'classic') return 0;
+    var fee = Number($('online-entry-fee').value) || 0;
+    return [0, 50, 100, 500].indexOf(fee) >= 0 ? fee : 0;
+  }
+  function updateOnlineStakeControls() {
+    var selector = $('online-entry-fee'), note = $('online-stake-note');
+    if (!selector || !note) return;
+    var chess = $('online-mode').value === 'ludo_chess';
+    if (!onlineStakesEnabled || !currentUser) {
+      selector.disabled = true;
+      note.textContent = 'Online room fees are not enabled yet. Free online rooms remain available.';
+    } else if (chess) {
+      selector.value = '0'; selector.disabled = true;
+      note.textContent = 'Ludo Chess rooms stay free. Virtual entry fees are available for Online Classic only.';
+    } else {
+      selector.disabled = false;
+      note.textContent = 'Optional fee per player. It is debited from cloud coins only when the host starts; the winner gets the full pool, and a cancelled match refunds each fee. No cash value.';
+    }
+    var championshipFee = $('online-championship-fee');
+    var championshipEnter = $('online-championship-enter');
+    var championshipStatus = $('online-championship-status');
+    var canEnterChampionship = !!(onlineChampionshipsEnabled && currentUser && !recoveryMode);
+    if (championshipFee) championshipFee.disabled = !canEnterChampionship || !!(onlineChampionship && ['waiting', 'active'].indexOf(onlineChampionship.status) >= 0);
+    if (championshipEnter) championshipEnter.disabled = !canEnterChampionship || onlineChampionshipBusy;
+    if (!canEnterChampionship && championshipStatus) {
+      championshipStatus.textContent = currentUser
+        ? 'Championship support is not enabled on this server yet. Free online rooms remain available.'
+        : 'Sign in and install the reviewed Championship server migration to enter a bracket.';
+    }
+  }
+  function championshipRoundName(stage) {
+    return stage === 1 ? 'Quarter-final' : stage === 2 ? 'Semi-final' : stage === 3 ? 'Final' : 'Championship';
+  }
+  function renderOnlineChampionship(result) {
+    onlineChampionship = result && result.status !== 'none' ? result : null;
+    var status = $('online-championship-status');
+    var leave = $('online-championship-leave');
+    var open = $('online-championship-open');
+    var enter = $('online-championship-enter');
+    leave.classList.add('hidden'); open.classList.add('hidden');
+    if (!result || result.status === 'none') {
+      status.textContent = 'Eight signed-in players · Quarter-final → Semi-final → Final. Entry fees are held server-side; leave while waiting for an automatic refund.';
+      enter.textContent = 'Enter Championship';
+    } else if (result.status === 'waiting') {
+      status.textContent = 'Waiting for entrants · ' + Number(result.participants || 0) + '/8 players. ' + Number(result.entry_fee || 0).toLocaleString('en-US') + ' cloud coins are held; you can leave now for a refund.';
+      enter.textContent = 'Refresh bracket';
+      leave.classList.remove('hidden');
+    } else if (result.status === 'active' && result.entry_status === 'eliminated') {
+      status.textContent = 'Eliminated after the ' + championshipRoundName(Number(result.stage)) + '. Your bracket is finished; the remaining players continue.';
+      enter.textContent = 'View bracket status';
+    } else if (result.status === 'active' && result.room_id) {
+      status.textContent = championshipRoundName(Number(result.stage)) + ' · match ' + Number(result.match_no || 1) + ' of ' + (result.stage === 1 ? '4' : result.stage === 2 ? '2' : '1') + '. Entry: ' + Number(result.entry_fee || 0).toLocaleString('en-US') + ' cloud coins · full pool: ' + (Number(result.entry_fee || 0) * 8).toLocaleString('en-US') + '.';
+      enter.textContent = 'Refresh bracket';
+      open.classList.remove('hidden');
+    } else if (result.status === 'active') {
+      status.textContent = 'You advanced. Waiting for the other matches to finish before the next ' + championshipRoundName(Number(result.stage)) + ' is assigned.';
+      enter.textContent = 'Refresh bracket';
+    } else if (result.status === 'completed' && result.champion === true) {
+      status.textContent = 'Champion! ' + Number(result.prize || 0).toLocaleString('en-US') + ' cloud coins were paid to your wallet, and the exclusive Crown badge is unlocked.';
+      enter.textContent = 'Enter another Championship';
+    } else if (result.status === 'completed') {
+      status.textContent = 'Championship complete. The final winner received the ' + (Number(result.entry_fee || 0) * 8).toLocaleString('en-US') + '-coin pool.';
+      enter.textContent = 'Enter another Championship';
+    } else {
+      status.textContent = 'This Championship is no longer accepting entries.';
+      enter.textContent = 'Enter Championship';
+    }
+    updateOnlineStakeControls();
+  }
+  function refreshOnlineChampionship() {
+    if (!client || !currentUser || !onlineChampionshipsEnabled) return Promise.resolve(null);
+    var requestedUserId = currentUser.id;
+    var requestedSequence = ++onlineChampionshipSequence;
+    return callRpc('get_my_online_championship', {}).then(function (result) {
+      if (!currentUser || currentUser.id !== requestedUserId || requestedSequence !== onlineChampionshipSequence) return null;
+      renderOnlineChampionship(result);
+      return result;
+    }).catch(function (error) {
+      if (currentUser && currentUser.id === requestedUserId && requestedSequence === onlineChampionshipSequence) {
+        $('online-championship-status').textContent = 'Championship status could not be refreshed: ' + errorText(error);
+      }
+      return null;
+    });
+  }
+  function refreshOnlineStakeCapability() {
+    if (!client || !currentUser) {
+      onlineStakesEnabled = false;
+      onlineChampionshipsEnabled = false;
+      onlineChampionship = null;
+      updateOnlineStakeControls();
+      return Promise.resolve(false);
+    }
+    var requestedUserId = currentUser.id;
+    return callRpc('online_stakes_enabled', {}).then(function (result) {
+      if (!currentUser || currentUser.id !== requestedUserId) return false;
+      onlineStakesEnabled = result.enabled === true;
+      onlineChampionshipsEnabled = onlineStakesEnabled && result.championships === true;
+      updateOnlineStakeControls();
+      if (onlineStakesEnabled && currentRoomId) refreshRoom();
+      if (onlineChampionshipsEnabled) refreshOnlineChampionship();
+      else { onlineChampionship = null; renderOnlineChampionship(null); }
+      return onlineStakesEnabled;
+    }).catch(function () {
+      if (currentUser && currentUser.id === requestedUserId) {
+        onlineStakesEnabled = false;
+        onlineChampionshipsEnabled = false;
+        onlineChampionship = null;
+        updateOnlineStakeControls();
+        renderOnlineChampionship(null);
+      }
+      return false;
+    });
   }
   function setRoomConnectionState(state, message) {
     roomConnectionState = state;
@@ -113,11 +241,16 @@
     selectedChessSquare = -1;
     selectedChessMoves = [];
     pendingChessPromotion = null;
+    chessPlayViewDismissed = false;
+    chessMoveHistoryCache = { roomId: '', version: null, rows: [], captures: [] };
+    chessAnnouncementRoomId = ''; chessAnnouncementVersion = null;
+    chessAnnouncementState = null; chessAnnouncementDrawOffer = null;
     if (clearStoredState) {
       sessionStorage.removeItem('crossfour.online.pending-match-action');
       sessionStorage.removeItem('crossfour.online.room');
     }
     setRoomConnectionState('idle', '');
+    if (window.__cf && window.__cf.clearOnline) window.__cf.clearOnline();
     renderRoom();
   }
   function callRpc(name, args) {
@@ -159,6 +292,12 @@
     recoveryPanel.classList.toggle('hidden', !recovering);
     accountPanel.classList.toggle('hidden', !signedIn || recovering);
     roomPanel.classList.toggle('hidden', !signedIn || recovering);
+    if (!signedIn) {
+      onlineStakesEnabled = false;
+      onlineChampionshipsEnabled = false;
+      onlineChampionship = null;
+    }
+    updateOnlineStakeControls();
     $('online-signout').disabled = !signedIn;
     ['online-signin', 'online-signup', 'online-reset-request'].forEach(function (id) {
       $(id).disabled = !client || !emailPasswordEnabled();
@@ -264,6 +403,7 @@
   function refreshAccount() {
     if (!client || !currentUser) return Promise.resolve();
     var requestedUserId = currentUser.id;
+    refreshOnlineStakeCapability();
     return Promise.all([
       client.from('profiles').select('handle,display_name').eq('id', currentUser.id).maybeSingle(),
       client.from('wallets').select('coins,diamonds').eq('user_id', currentUser.id).maybeSingle()
@@ -316,15 +456,20 @@
     var room = currentRoom;
     var card = $('online-room-card');
     card.classList.toggle('hidden', !room);
-    if (!room) return;
+    if (!room) { $('online-chess-resume').classList.add('hidden'); renderMatch(); return; }
     if (room.status === 'completed' || room.status === 'cancelled' || (room.matchState && room.matchState.state && room.matchState.state.phase === 'over')) setRoomConnectionState('ended');
-    $('online-room-mode').textContent = modeLabel(room.mode) + ' · ' + room.capacity + ' seats';
-    $('online-room-status').textContent = room.status === 'active'
-      ? (room.matchState ? (room.mode === 'ludo_chess' ? 'Ludo Chess is active. Legal moves and match state are validated by the server.' : 'Online Classic match is active. Dice and moves are validated by the server.') : 'This table predates the current online gameplay update. Create a new table to play online.')
-      : room.status === 'completed' ? 'This table is complete.' : room.status === 'cancelled' ? 'This table was cancelled.' : 'Waiting for players to join and ready up.';
+    var entryFee = Math.max(0, Number(room.entry_fee) || 0);
+    var pool = entryFee * (room.roster ? room.roster.length : 0);
+    $('online-room-mode').textContent = modeLabel(room.mode) + ' · ' + room.capacity + ' seats' + (room.championship_match ? ' · Championship bracket' : entryFee ? ' · ' + entryFee.toLocaleString('en-US') + ' cloud coins each' : ' · free');
+    $('online-room-status').textContent = room.championship_match
+      ? room.status === 'active' ? 'Championship match in progress. The server validates the board; leaving counts as a forfeit and advances your opponent.' : room.status === 'completed' ? 'Championship match complete. Refresh your bracket for the next round or final result.' : room.status === 'cancelled' ? 'Championship match forfeited or cancelled. The remaining player may advance.' : 'Championship match · both players are seated and ready. The host starts the round; leaving now advances the opponent by forfeit.'
+      : room.status === 'active'
+      ? (room.matchState ? (room.mode === 'ludo_chess' ? 'Ludo Chess is active. Legal moves and match state are validated by the server.' : 'Online Classic match is active. Dice and moves are validated by the server.' + (entryFee ? ' · ' + pool.toLocaleString('en-US') + ' cloud coins are in the winner pool.' : '')) : 'This table predates the current online gameplay update. Create a new table to play online.')
+      : room.status === 'completed' ? 'This table is complete.' + (entryFee ? ' The full ' + pool.toLocaleString('en-US') + '-coin pool has been settled to the winner.' : '') : room.status === 'cancelled' ? 'This table was cancelled.' + (entryFee ? ' Escrowed entry fees were returned.' : '') : 'Waiting for players to join and ready up.' + (entryFee ? ' Each player pays ' + entryFee.toLocaleString('en-US') + ' cloud coins when the host starts; current pool: ' + pool.toLocaleString('en-US') + '.' : '');
     $('online-invite-code').value = room.inviteCode || '';
     $('online-start-room').classList.toggle('hidden', room.status !== 'waiting' || room.created_by !== (currentUser && currentUser.id));
-    $('online-ready').classList.toggle('hidden', room.status !== 'waiting');
+    $('online-start-room').textContent = room.championship_match ? 'Start Championship match' : 'Start table';
+    $('online-ready').classList.toggle('hidden', room.status !== 'waiting' || !!room.championship_match);
     $('online-ready').textContent = room.myReady ? 'Mark not ready' : 'Ready';
     $('online-ready').setAttribute('aria-pressed', String(!!room.myReady));
     $('online-room-roster').replaceChildren();
@@ -337,20 +482,175 @@
       item.append(playerName, playerState);
       $('online-room-roster').appendChild(item);
     });
+    $('online-chess-resume').classList.toggle('hidden', !(room.mode === 'ludo_chess' && room.matchState && room.matchState.state && chessPlayViewDismissed));
     renderMatch();
   }
-  function chessSeatName(room, seat) {
+  function chessPlayerName(room, seat) {
     var member = room.roster.find(function (candidate) { return Number(candidate.seat) === Number(seat); });
-    return (Number(seat) === 0 ? 'Red' : 'Blue') + ' · ' + ((member && (member.displayName || member.handle)) || 'Player');
+    return (member && (member.displayName || member.handle)) || 'Player';
+  }
+  function chessSeatName(room, seat) {
+    return (Number(seat) === 0 ? 'Red' : 'Blue') + ' · ' + chessPlayerName(room, seat);
+  }
+  function renderChessDrawControls(state, room, isSynchronized) {
+    var offer = room.matchState && room.matchState.draw_offer || null;
+    var member = room.roster.find(function (candidate) { return candidate.user_id === (currentUser && currentUser.id); });
+    var isActive = room.status === 'active' && state.phase === 'active';
+    var isOfferer = !!(offer && member && Number(offer.offered_by) === Number(member.seat));
+    var hasOffer = !!offer;
+    var canAct = isActive && isSynchronized && !pendingMatchAction;
+    $('online-chess-offer-draw').classList.toggle('hidden', !isActive || hasOffer || !!pendingMatchAction);
+    $('online-chess-withdraw-draw').classList.toggle('hidden', !isActive || !isOfferer);
+    $('online-chess-accept-draw').classList.toggle('hidden', !isActive || !hasOffer || isOfferer);
+    $('online-chess-decline-draw').classList.toggle('hidden', !isActive || !hasOffer || isOfferer);
+    ['online-chess-offer-draw', 'online-chess-withdraw-draw', 'online-chess-accept-draw', 'online-chess-decline-draw']
+      .forEach(function (id) { $(id).disabled = !canAct; });
+    var message;
+    if (!isActive) message = 'Draw offers are available only while the game is active.';
+    else if (!hasOffer) message = 'Either player may offer a draw. A completed move clears any pending offer.';
+    else if (isOfferer) message = 'Your draw offer is pending. You may withdraw it; either player may also continue with a move.';
+    else message = chessSeatName(room, Number(offer.offered_by)) + ' offered a draw. Accept, decline, or make a move; a completed move clears the offer.';
+    $('online-chess-draw-status').textContent = message;
   }
   function chessResultLabel(state, room) {
     var labels = {
       checkmate: 'Checkmate', stalemate: 'Stalemate · draw', draw_seventy_five_moves: 'Draw · 75-move rule',
       draw_fivefold_repetition: 'Draw · fivefold repetition', draw_insufficient_material: 'Draw · insufficient material',
-      draw_fifty_move_claim: 'Draw · 50-move claim', draw_threefold_claim: 'Draw · threefold repetition claim', resignation: 'Resignation'
+      draw_fifty_move_claim: 'Draw · 50-move claim', draw_threefold_claim: 'Draw · threefold repetition claim',
+      draw_agreement: 'Draw · by agreement', resignation: 'Resignation'
     };
     var text = labels[state.result] || 'Game complete';
     return state.winner === 0 || state.winner === 1 ? text + ' · ' + chessSeatName(room, state.winner) + ' wins' : text;
+  }
+  function chessStateAnnouncement(state, room, previousState, previousOffer, currentOffer) {
+    if (state.phase === 'over') return chessResultLabel(state, room);
+    if (currentOffer && !previousOffer) return 'Draw offer from ' + chessSeatName(room, Number(currentOffer.offered_by)) + '. ' + chessSeatName(room, state.turn) + ' to move.';
+    if (previousOffer && !currentOffer && previousState && JSON.stringify(previousState.last_move) === JSON.stringify(state.last_move)) {
+      return 'The draw offer was withdrawn or declined. ' + chessSeatName(room, state.turn) + ' to move.';
+    }
+    var last = state.last_move;
+    if (!last || !window.LudoChess) return chessSeatName(room, state.turn) + ' to move.';
+    var chess = window.LudoChess;
+    var mover = 1 - Number(state.turn);
+    var message = chessSeatName(room, mover) + ' moved from ' + chess.coord(Number(last.from)) + ' to ' + chess.coord(Number(last.to));
+    if (last.capture) message += ' and captured a piece';
+    if (last.promotion) message += ' and promoted a pawn';
+    if (state.check) message += ' and gave check';
+    message += '. ' + chessSeatName(room, state.turn) + ' to move.';
+    return message;
+  }
+  function chessMoveHistory(state, room, version) {
+    var roomId = room && room.id || '';
+    if (chessMoveHistoryCache.roomId === roomId && chessMoveHistoryCache.version === version) return chessMoveHistoryCache;
+    var chess = window.LudoChess, derived = chess && chess.movesFromPositionHistory ? chess.movesFromPositionHistory(state) : { complete: false, moves: [], reason: 'Complete server move history is unavailable.' };
+    var rows = [], captures = [];
+    derived.moves.forEach(function (entry) {
+      var row = rows.find(function (candidate) { return candidate.number === entry.number; });
+      if (!row) { row = { number: entry.number, red: '', blue: '' }; rows.push(row); }
+      row[entry.color === 0 ? 'red' : 'blue'] = derived.complete ? entry.san : entry.coordinate;
+      if (entry.capture && entry.capturedPiece) captures.push({ by: entry.color, piece: entry.capturedPiece });
+    });
+    if (!derived.moves.length && state && state.last_move && chess) {
+      var last = state.last_move, lastMover = 1 - Number(state.turn);
+      var lastNumber = Math.max(1, (Number(state.fullmove) || 1) - (lastMover === 1 ? 1 : 0));
+      var fallback = { number: lastNumber, red: '', blue: '' };
+      fallback[lastMover === 0 ? 'red' : 'blue'] = chess.coord(Number(last.from)) + (last.capture || last.en_passant ? '×' : '–') + chess.coord(Number(last.to)) + (last.promotion ? '=' + String(last.promotion).toUpperCase() : '') + (state.result === 'checkmate' ? '#' : state.check ? '+' : '');
+      rows.push(fallback);
+    }
+    rows.sort(function (a, b) { return a.number - b.number; });
+    chessMoveHistoryCache = { roomId: roomId, version: version, rows: rows, captures: captures, complete: !!derived.complete, reason: derived.reason || '' };
+    return chessMoveHistoryCache;
+  }
+  function renderChessMoveHistory(state, room, version) {
+    var list = $('online-chess-move-list'), empty = $('online-chess-move-empty'), history = chessMoveHistory(state, room, version), rows = history.rows;
+    var count = rows.reduce(function (total, row) { return total + (row.red ? 1 : 0) + (row.blue ? 1 : 0); }, 0);
+    $('online-chess-history-notation').textContent = history.complete ? 'Standard algebraic notation (SAN)' : 'Coordinate notation · incomplete server history';
+    list.setAttribute('aria-label', history.complete ? 'Move list in standard algebraic chess notation' : 'Verified coordinate moves; the full move history is unavailable');
+    $('online-chess-copy-pgn').disabled = !history.complete;
+    $('online-chess-copy-pgn').title = history.complete ? 'Copy the verified complete game as PGN; download it if clipboard access is unavailable.' : 'PGN export requires a complete, verifiable server move history.';
+    $('online-chess-pgn-status').textContent = history.complete
+      ? (count ? 'PGN ready · full server history verified.' : 'PGN ready · Red moves first.')
+      : (history.reason || 'PGN unavailable because the server did not provide a complete move history.');
+    list.replaceChildren();
+    rows.forEach(function (row, index) {
+      if (!row || (!row.red && !row.blue)) return;
+      var item = document.createElement('li'); item.className = index === rows.length - 1 ? 'is-latest' : '';
+      var number = document.createElement('span'); number.className = 'chess-move-number'; number.textContent = String(row.number) + '.';
+      var red = document.createElement('span'); red.className = 'red-move'; red.textContent = row.red || '—';
+      var blue = document.createElement('span'); blue.className = 'blue-move'; blue.textContent = row.blue || '—';
+      item.append(number, red, blue);
+      if (index === rows.length - 1) item.setAttribute('aria-current', 'step');
+      list.appendChild(item);
+    });
+    $('online-chess-move-count').textContent = count + (count === 1 ? ' move' : ' moves');
+    if (!count) empty.textContent = history.complete ? 'No moves yet. Red makes the first move.' : 'No complete move could be verified. PGN export is unavailable.';
+    empty.classList.toggle('hidden', count > 0);
+    if (count > 0) list.scrollTop = list.scrollHeight;
+  }
+  function downloadChessPgn(pgn) {
+    if (typeof Blob !== 'function' || !window.URL || typeof window.URL.createObjectURL !== 'function') throw new Error('File export is unavailable in this browser.');
+    var blob = new Blob([pgn], { type: 'application/vnd.chess-pgn; charset=utf-8' });
+    var url = window.URL.createObjectURL(blob), link = document.createElement('a');
+    var roomName = String(currentRoomId || 'game').replace(/[^a-z0-9_-]/gi, '-');
+    link.href = url; link.download = 'ludo-chess-' + roomName + '.pgn'; link.hidden = true;
+    document.body.appendChild(link); link.click(); link.remove();
+    window.setTimeout(function () { window.URL.revokeObjectURL(url); }, 1000);
+    $('online-chess-pgn-status').textContent = 'Clipboard access was unavailable; the PGN file was downloaded.';
+  }
+  function copyChessPgn() {
+    if (!currentRoom || !currentRoom.matchState || !currentRoom.matchState.state || !window.LudoChess) return;
+    try {
+      var state = currentRoom.matchState.state;
+      var pgn = window.LudoChess.exportPgn(state, { red: chessPlayerName(currentRoom, 0), blue: chessPlayerName(currentRoom, 1) });
+      if (!navigator.clipboard || typeof navigator.clipboard.writeText !== 'function') return downloadChessPgn(pgn);
+      navigator.clipboard.writeText(pgn).then(function () {
+        $('online-chess-pgn-status').textContent = 'PGN copied to clipboard.';
+      }).catch(function () { try { downloadChessPgn(pgn); } catch (error) { $('online-chess-pgn-status').textContent = 'PGN could not be copied or downloaded: ' + errorText(error); } });
+    } catch (error) {
+      $('online-chess-pgn-status').textContent = 'PGN export unavailable: ' + errorText(error);
+    }
+  }
+  function renderCapturedPieces(captures, capturingSeat, targetId) {
+    var target = $(targetId), glyphs = { q: '♛', r: '♜', b: '♝', n: '♞', p: '♟' }, counts = {}, total = 0;
+    target.replaceChildren();
+    (captures || []).forEach(function (capture) {
+      if (Number(capture.by) !== Number(capturingSeat)) return;
+      var piece = String(capture.piece || ''), type = piece.toLowerCase();
+      if (!glyphs[type]) return;
+      var key = (piece === piece.toUpperCase() ? 'red-' : 'blue-') + type;
+      counts[key] = (counts[key] || 0) + 1; total++;
+    });
+    ['red-', 'blue-'].forEach(function (side) {
+      ['q', 'r', 'b', 'n', 'p'].forEach(function (type) {
+        var count = counts[side + type];
+        if (!count) return;
+        var colorName = side === 'red-' ? 'Red' : 'Blue';
+        var token = document.createElement('span'); token.className = 'chess-captured-piece ' + (side === 'red-' ? 'red-piece' : 'blue-piece');
+        token.textContent = glyphs[type] + (count > 1 ? ' ×' + count : '');
+        token.setAttribute('aria-label', count + ' captured ' + colorName.toLowerCase() + ' ' + (count === 1 ? window.LudoChess.pieceName(type) : window.LudoChess.pieceName(type) + 's'));
+        target.appendChild(token);
+      });
+    });
+    if (!total) target.textContent = '—';
+    target.setAttribute('aria-label', total ? total + ' captured pieces' : 'No pieces captured yet');
+  }
+  function setChessPlayScreen(open) {
+    var playScreen = $('online-chess-screen'), roomCard = $('online-room-card'), panel = $('online-match-panel');
+    var connection = $('online-room-connection'), leave = $('online-leave-room'), retry = $('online-match-retry');
+    var network = $('online-chess-network'), headerActions = $('online-chess-header-actions'), roomHeaderActions = roomCard.querySelector('.online-room-actions');
+    var onlineBody = playScreen.parentNode.querySelector('.online-body'), onlineTopbar = playScreen.parentNode.querySelector('.online-topbar');
+    var entering = open && playScreen.classList.contains('hidden');
+    if (open) {
+      playScreen.appendChild(panel); network.appendChild(connection); headerActions.appendChild(leave); $('online-chess-actions').appendChild(retry);
+      playScreen.classList.remove('hidden'); playScreen.setAttribute('aria-hidden', 'false');
+      onlineBody.setAttribute('aria-hidden', 'true'); onlineTopbar.setAttribute('aria-hidden', 'true');
+      if (entering) $('online-chess-screen-title').focus({ preventScroll: true });
+    } else {
+      roomCard.appendChild(panel); roomCard.insertBefore(connection, $('online-invite-code').parentNode);
+      roomHeaderActions.appendChild(leave); $('online-match-actions').appendChild(retry);
+      playScreen.classList.add('hidden'); playScreen.setAttribute('aria-hidden', 'true');
+      onlineBody.removeAttribute('aria-hidden'); onlineTopbar.removeAttribute('aria-hidden');
+    }
   }
   function chooseChessSquare(index, state, isMyTurn) {
     if (!isMyTurn || state.phase !== 'active' || pendingMatchAction || pendingChessPromotion || roomConnectionState !== 'connected' || !window.LudoChess) return;
@@ -376,51 +676,110 @@
     }
     renderChessBoard(state, currentRoom, isMyTurn);
   }
+  var chessCelebrated = '';
+  /** v1.6.3: the Gulaab Camel trots to the winning chess player's card (decisive results only). */
+  function celebrateChessWin(state, room) {
+    if (!window.CamelCelebration || state.phase !== 'over' || (state.winner !== 0 && state.winner !== 1)) return;
+    var key = (room && room.id) + '|' + state.winner + '|' + (state.fullmove || 0) + '|' + (state.result || '');
+    if (chessCelebrated === key) return;
+    chessCelebrated = key;
+    setTimeout(function () {
+      var card = $(state.winner === 0 ? 'online-chess-red' : 'online-chess-blue');
+      if (!card) return;
+      try {
+        window.CamelCelebration.play({ target: card, anchor: card.querySelector('.chess-player-mark') || card, color: state.winner === 0 ? '#e5484d' : '#3b82f6', seat: 'chess-' + state.winner });
+      } catch (error) { /* cosmetic only */ }
+    }, 60);
+  }
   function renderChessBoard(state, room, isMyTurn) {
     var chess = window.LudoChess;
     if (!chess || !state || typeof state.board !== 'string' || state.board.length !== 64) return;
     var board = $('online-chess-board');
+    var activeSquare = board.contains(document.activeElement) ? Number(document.activeElement.dataset.square) : -1;
+    var restoreFocus = Number.isInteger(activeSquare) && activeSquare >= 0 && activeSquare < 64;
+    var focusIndex = restoreFocus ? activeSquare : (selectedChessSquare >= 0 ? selectedChessSquare : (state.last_move && Number.isInteger(state.last_move.to) ? state.last_move.to : 0));
     var chars = { p: '♟', n: '♞', b: '♝', r: '♜', q: '♛', k: '♚', P: '♙', N: '♘', B: '♗', R: '♖', Q: '♕', K: '♔' };
     if (!isMyTurn || state.phase !== 'active' || pendingMatchAction) {
       selectedChessSquare = -1; selectedChessMoves = []; pendingChessPromotion = null;
     }
     $('online-chess-red').classList.toggle('is-turn', state.phase === 'active' && Number(state.turn) === 0);
     $('online-chess-blue').classList.toggle('is-turn', state.phase === 'active' && Number(state.turn) === 1);
-    var redName = chessSeatName(room, 0), blueName = chessSeatName(room, 1);
-    $('online-chess-red').querySelector('b').textContent = redName;
-    $('online-chess-blue').querySelector('b').textContent = blueName;
+    var redName = chessPlayerName(room, 0), blueName = chessPlayerName(room, 1);
+    var myMember = room.roster.find(function (member) { return member.user_id === (currentUser && currentUser.id); });
+    $('online-chess-red-name').textContent = redName;
+    $('online-chess-blue-name').textContent = blueName;
+    $('online-chess-red-role').textContent = 'Red pieces · ' + (myMember && Number(myMember.seat) === 0 ? 'you' : 'opponent');
+    $('online-chess-blue-role').textContent = 'Blue pieces · ' + (myMember && Number(myMember.seat) === 1 ? 'you' : 'opponent');
     $('online-chess-status').textContent = state.phase === 'over'
       ? chessResultLabel(state, room)
       : chessSeatName(room, state.turn) + (isMyTurn ? ' · your move' : ' · waiting for their move') + (state.check ? ' · Check!' : '');
     $('online-chess-result').textContent = state.phase === 'over'
       ? chessResultLabel(state, room) + '. Match saved to online history.'
       : 'Standard chess rules · Red pieces move first · Select a piece, then a highlighted square.';
+    celebrateChessWin(state, room);
     $('online-chess-claim-draw').classList.toggle('hidden', state.phase !== 'active' || !isMyTurn || pendingMatchAction || !chess.canClaimDraw(state));
     $('online-chess-resign').classList.toggle('hidden', state.phase !== 'active' || !isMyTurn || !!pendingMatchAction);
     $('online-chess-promotion').classList.toggle('hidden', !pendingChessPromotion || !!pendingMatchAction);
     board.replaceChildren();
-    for (var index = 0; index < 64; index++) {
-      var row = Math.floor(index / 8), col = index % 8, piece = state.board[index];
-      var cell = document.createElement('button');
-      cell.type = 'button'; cell.role = 'gridcell'; cell.dataset.square = String(index);
-      cell.className = 'online-chess-square ' + ((row + col) % 2 ? 'dark' : 'light');
-      if (selectedChessSquare === index) cell.classList.add('is-selected');
-      var legal = selectedChessMoves.find(function (move) { return move.to === index; });
-      if (legal) { cell.classList.add('is-legal'); if (state.board[index] !== '.' || legal.enPassant) cell.classList.add('is-capture'); }
-      if (state.last_move && (state.last_move.from === index || state.last_move.to === index)) cell.classList.add(state.last_move.from === index ? 'last-from' : 'last-to');
-      var label = piece === '.' ? 'empty' : (window.LudoChess.colorOf(piece) === 0 ? 'Red ' : 'Blue ') + chess.pieceName(piece);
-      cell.setAttribute('aria-label', label + ' on ' + chess.coord(index) + ((selectedChessSquare === index) ? ', selected' : '') + (legal ? ', legal destination' : ''));
-      if ((row === 7 || col === 0) && piece === '.') {
-        var coord = document.createElement('span'); coord.className = 'square-coord'; coord.textContent = (col === 0 ? String(8 - row) : '') + (row === 7 ? String.fromCharCode(97 + col) : ''); cell.appendChild(coord);
+    for (var row = 0; row < 8; row++) {
+      var rowElement = document.createElement('div');
+      rowElement.className = 'online-chess-row';
+      rowElement.setAttribute('role', 'row'); rowElement.setAttribute('aria-rowindex', String(row + 1));
+      for (var col = 0; col < 8; col++) {
+        var index = row * 8 + col, piece = state.board[index];
+        var cell = document.createElement('button');
+        cell.type = 'button'; cell.setAttribute('role', 'gridcell'); cell.dataset.square = String(index);
+        cell.tabIndex = index === focusIndex ? 0 : -1;
+        cell.setAttribute('aria-colindex', String(col + 1));
+        cell.setAttribute('aria-selected', String(selectedChessSquare === index));
+        cell.setAttribute('aria-disabled', String(!isMyTurn || state.phase !== 'active' || !!pendingMatchAction || roomConnectionState !== 'connected'));
+        cell.className = 'online-chess-square ' + ((row + col) % 2 ? 'dark' : 'light');
+        var checkedKing = state.check ? state.board.indexOf(Number(state.turn) === 0 ? 'K' : 'k') : -1;
+        if (index === checkedKing) cell.classList.add('is-check');
+        if (selectedChessSquare === index) cell.classList.add('is-selected');
+        var legal = selectedChessMoves.find(function (move) { return move.to === index; });
+        if (legal) { cell.classList.add('is-legal'); if (state.board[index] !== '.' || legal.enPassant) cell.classList.add('is-capture'); }
+        if (state.last_move && (state.last_move.from === index || state.last_move.to === index)) cell.classList.add(state.last_move.from === index ? 'last-from' : 'last-to');
+        var label = piece === '.' ? 'Empty square' : (window.LudoChess.colorOf(piece) === 0 ? 'Red ' : 'Blue ') + chess.pieceName(piece);
+        cell.setAttribute('aria-label', label + ' on ' + chess.coord(index) + ((selectedChessSquare === index) ? ', selected' : '') + (legal ? ', legal destination' : '') + (index === checkedKing ? ', in check' : ''));
+        if (col === 0) {
+          var rank = document.createElement('span'); rank.className = 'square-coord rank-coord'; rank.textContent = String(8 - row); cell.appendChild(rank);
+        }
+        if (row === 7) {
+          var file = document.createElement('span'); file.className = 'square-coord file-coord'; file.textContent = String.fromCharCode(97 + col); cell.appendChild(file);
+        }
+        if (piece !== '.') {
+          var glyph = document.createElement('span'); glyph.className = 'online-chess-piece ' + (window.LudoChess.colorOf(piece) === 0 ? 'red-piece' : 'blue-piece');
+          glyph.textContent = chars[piece]; glyph.setAttribute('aria-hidden', 'true'); cell.appendChild(glyph);
+        }
+        cell.addEventListener('focus', function (focusedCell) { return function () {
+          board.querySelectorAll('[data-square]').forEach(function (square) { square.tabIndex = square === focusedCell ? 0 : -1; });
+        }; }(cell));
+        cell.addEventListener('click', function (squareIndex) { return function () { chooseChessSquare(squareIndex, state, isMyTurn); }; }(index));
+        cell.addEventListener('keydown', function (squareRow, squareCol) { return function (event) {
+          var directions = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] };
+          var delta = directions[event.key];
+          if (!delta) return;
+          event.preventDefault();
+          var nextRow = squareRow + delta[0], nextCol = squareCol + delta[1];
+          if (nextRow < 0 || nextRow > 7 || nextCol < 0 || nextCol > 7) return;
+          var nextCell = board.querySelector('[data-square="' + (nextRow * 8 + nextCol) + '"]');
+          if (nextCell) nextCell.focus();
+        }; }(row, col));
+        rowElement.appendChild(cell);
       }
-      if (piece !== '.') {
-        var glyph = document.createElement('span'); glyph.className = 'online-chess-piece ' + (window.LudoChess.colorOf(piece) === 0 ? 'red-piece' : 'blue-piece');
-        glyph.textContent = chars[piece]; glyph.setAttribute('aria-hidden', 'true'); cell.appendChild(glyph);
-      }
-      cell.disabled = !isMyTurn || state.phase !== 'active' || !!pendingMatchAction;
-      cell.addEventListener('click', function (squareIndex) { return function () { chooseChessSquare(squareIndex, state, isMyTurn); }; }(index));
-      board.appendChild(cell);
+      board.appendChild(rowElement);
     }
+    if (restoreFocus) {
+      var focusTarget = board.querySelector('[data-square="' + focusIndex + '"]');
+      if (focusTarget) focusTarget.focus({ preventScroll: true });
+    }
+  }
+  function expireOnlineTurn() {
+    if (!currentRoomId || !client || roomConnectionState !== 'connected') return;
+    callRpc('expire_turn', { p_room_id: currentRoomId }).then(function () { return refreshRoom(); }).catch(function (error) {
+      if (!/expire_turn|schema cache|Could not find the function|PGRST202/i.test(errorText(error))) announce('Turn timer could not be applied: ' + errorText(error), true);
+    });
   }
   function renderMatch() {
     var room = currentRoom;
@@ -428,9 +787,35 @@
     var record = room && room.matchState;
     var show = !!(room && (room.status === 'active' || room.status === 'completed') && record && record.state);
     panel.classList.toggle('hidden', !show);
-    if (!show) { $('online-chess-play').classList.add('hidden'); return; }
+    if (!show) {
+      $('online-chess-play').classList.add('hidden');
+      $('online-chess-resume').classList.add('hidden');
+      panel.classList.remove('is-chess-match');
+      setChessPlayScreen(false);
+      chessAnnouncementRoomId = ''; chessAnnouncementVersion = null; chessAnnouncementState = null; chessAnnouncementDrawOffer = null; $('online-chess-announcement').textContent = '';
+      if (window.__cf && window.__cf.clearOnline) window.__cf.clearOnline();
+      return;
+    }
     var state = record.state;
     var isChess = room.mode === 'ludo_chess';
+    if (isChess) {
+      var nextChessVersion = Number(record.version);
+      var nextDrawOffer = record.draw_offer || null;
+      if (chessAnnouncementRoomId !== room.id) {
+        chessAnnouncementRoomId = room.id; chessAnnouncementVersion = nextChessVersion; $('online-chess-announcement').textContent = '';
+      } else if (Number.isFinite(nextChessVersion) && nextChessVersion > Number(chessAnnouncementVersion)) {
+        $('online-chess-announcement').textContent = chessStateAnnouncement(state, room, chessAnnouncementState, chessAnnouncementDrawOffer, nextDrawOffer);
+        chessAnnouncementVersion = nextChessVersion;
+      }
+      chessAnnouncementState = state;
+      chessAnnouncementDrawOffer = nextDrawOffer;
+    } else {
+      chessAnnouncementRoomId = ''; chessAnnouncementVersion = null; $('online-chess-announcement').textContent = '';
+      chessAnnouncementState = null; chessAnnouncementDrawOffer = null;
+    }
+    panel.classList.toggle('is-chess-match', isChess);
+    $('online-chess-resume').classList.toggle('hidden', !isChess || !chessPlayViewDismissed);
+    setChessPlayScreen(isChess && !chessPlayViewDismissed);
     var isSynchronized = roomConnectionState === 'connected';
     var myMember = room.roster.find(function (member) { return member.user_id === (currentUser && currentUser.id); });
     var turnMember = room.roster.find(function (member) { return Number(member.seat) === Number(state.turn); });
@@ -443,8 +828,8 @@
       : (state.phase === 'over' ? 'Match complete. Winner: ' + ((room.roster.find(function (member) { return member.seat === Number((state.ranking || [])[0]); }) || {}).displayName || '—')
         : (turnMember ? turnMember.displayName || turnMember.handle || 'Player' : 'Player') + (isMyTurn ? ' · your turn' : ' · waiting for their turn') + (state.phase === 'move' ? ' · choose a legal token move' : ' · roll phase'));
     $('online-chess-play').classList.toggle('hidden', !isChess);
-    ['online-match-dice', 'online-match-pieces', 'online-match-moves', 'online-classic-note'].forEach(function (id) { $(id).classList.toggle('hidden', isChess); });
-    $('online-roll').classList.toggle('hidden', isChess || !(isMyTurn && state.phase === 'roll' && !pendingMatchAction));
+    ['online-match-dice', 'online-match-pieces', 'online-match-moves', 'online-classic-note', 'online-roll'].forEach(function (id) { $(id).classList.toggle('hidden', true); });
+    if (!isChess) $('online-roll').classList.add('hidden');
     $('online-roll').disabled = !isSynchronized;
     $('online-match-retry').classList.toggle('hidden', !pendingMatchAction || pendingMatchAction.room_id !== currentRoomId);
     $('online-match-retry').disabled = !isSynchronized;
@@ -452,6 +837,11 @@
     $('online-chess-resign').disabled = !isSynchronized;
     $('online-chess-promotion').querySelectorAll('[data-promotion]').forEach(function (button) { button.disabled = !isSynchronized; });
     if (isChess) {
+      if (window.__cf && window.__cf.clearOnline) window.__cf.clearOnline();
+      renderChessDrawControls(state, room, isSynchronized);
+      renderChessMoveHistory(state, room, record.version);
+      renderCapturedPieces(chessMoveHistoryCache.captures, 0, 'online-chess-red-captured');
+      renderCapturedPieces(chessMoveHistoryCache.captures, 1, 'online-chess-blue-captured');
       renderChessBoard(state, room, isMyTurn);
       return;
     }
@@ -459,31 +849,26 @@
     var queue = Array.isArray(state.queue) ? state.queue : [];
     $('online-match-dice').textContent = (lastRoll ? 'Last server die: seat ' + (Number(lastRoll.seat) + 1) + ' rolled ' + lastRoll.face + '. ' : '') +
       (queue.length ? 'Dice to use: ' + queue.join(' · ') : 'No pending dice.');
-    var pieces = $('online-match-pieces');
-    pieces.replaceChildren();
-    (state.players || []).forEach(function (seat) {
-      var member = room.roster.find(function (candidate) { return Number(candidate.seat) === Number(seat); });
-      var values = (state.pieces && state.pieces[seat]) || [];
-      var item = document.createElement('li');
-      var name = document.createElement('b');
-      name.textContent = 'Seat ' + (Number(seat) + 1) + ' · ' + ((member && (member.displayName || member.handle)) || 'Player');
-      var positions = document.createElement('small');
-      positions.textContent = values.map(function (position, index) { return 'T' + (index + 1) + ' ' + (position < 0 ? 'base' : position === 57 ? 'home' : position >= 52 ? 'home lane ' + (position - 51) : 'track ' + position); }).join(' · ');
-      item.append(name, positions); pieces.appendChild(item);
-    });
-    var moves = $('online-match-moves');
-    moves.replaceChildren();
     if (isMyTurn && state.phase === 'move' && !pendingMatchAction && window.LudoLogic && typeof window.LudoLogic.queueMoves === 'function') {
-      var localView = { mode: 'classic', players: state.players, pieces: state.pieces, rules: state.rules, turn: Number(state.turn), phase: 'move', queue: queue, ranking: state.ranking || [], effects: [], capd: [false, false, false, false], lk: null };
-      window.LudoLogic.queueMoves(localView).forEach(function (move) {
-        var action = document.createElement('button'); action.type = 'button'; action.className = 'btn plate'; action.textContent = 'Use ' + move.v + ' to move token ' + (move.piece + 1);
-        action.disabled = roomConnectionState !== 'connected';
-        action.addEventListener('click', function () { submitMatchAction('move_match', { p_piece: move.piece, p_queue_index: queue.indexOf(move.v) }); });
-        moves.appendChild(action);
-      });
-      if (!moves.childElementCount) moves.textContent = 'No legal moves are available; the server will pass the turn.';
+      var localView = { mode: 'classic', players: state.players, pieces: state.pieces, rules: state.rules, turn: Number(state.turn), phase: 'move', queue: queue, ranking: state.ranking || [], effects: [], capd: state.capd || [false, false, false, false], lk: null };
+      window.LudoLogic.queueMoves(localView);
     }
-    if (pendingMatchAction && pendingMatchAction.room_id === currentRoomId) moves.textContent = 'A match action is awaiting confirmation. Retry the same request safely if your connection dropped.';
+    var names = {};
+    (room.roster || []).forEach(function (member) { names[Number(member.seat)] = member.displayName || member.handle || ('Seat ' + (Number(member.seat) + 1)); });
+    if (window.__cf && window.__cf.presentOnline) {
+      window.__cf.presentOnline({
+        state: state,
+        mySeat: myMember ? Number(myMember.seat) : Number(state.turn),
+        names: names,
+        deadline: Number(state.turn_deadline) || 0,
+        grace: state.grace || null,
+        pending: !!(pendingMatchAction && pendingMatchAction.room_id === currentRoomId),
+        onRoll: function () { submitMatchAction('roll_match', {}); },
+        onMove: function (piece, queueIndex) { submitMatchAction('move_match', { p_piece: piece, p_queue_index: queueIndex }); },
+        onExpire: function () { expireOnlineTurn(); },
+        onRetry: runPendingMatchAction
+      });
+    }
   }
   function discoverActiveRoom(userId, restoreToken) {
     if (!client || !currentUser || currentUser.id !== userId) return Promise.resolve(null);
@@ -492,18 +877,21 @@
       if (restoreToken !== roomRestoreSequence || !currentUser || currentUser.id !== userId) return null;
       var roomIds = Array.from(new Set((membershipResult.data || []).map(function (member) { return member.room_id; }).filter(Boolean)));
       if (!roomIds.length) return { rooms: [] };
-      return client.from('rooms').select('id,created_by,mode,capacity,status,updated_at').in('id', roomIds).then(function (roomResult) {
+      return client.from('rooms').select(roomSelectColumns()).in('id', roomIds).then(function (roomResult) {
         if (roomResult.error) throw roomResult.error;
         return { rooms: roomResult.data || [] };
       });
     }).then(function (result) {
       if (!result || restoreToken !== roomRestoreSequence || !currentUser || currentUser.id !== userId) return null;
-      var active = result.rooms.filter(function (room) {
-        return room.status === 'active' && (room.mode === 'classic' || room.mode === 'ludo_chess');
-      }).sort(function (a, b) { return String(b.updated_at || '').localeCompare(String(a.updated_at || '')); })[0];
-      if (!active) return null;
-      currentRoomId = active.id;
-      roomRestoreRoomId = active.id;
+      function newestRoomWithStatus(status) {
+        return result.rooms.filter(function (room) {
+          return room.status === status && (room.mode === 'classic' || room.mode === 'ludo_chess');
+        }).sort(function (a, b) { return String(b.updated_at || '').localeCompare(String(a.updated_at || '')); })[0];
+      }
+      var restorableRoom = newestRoomWithStatus('active') || newestRoomWithStatus('waiting');
+      if (!restorableRoom) return null;
+      currentRoomId = restorableRoom.id;
+      roomRestoreRoomId = restorableRoom.id;
       currentRoom = null;
       sessionStorage.setItem('crossfour.online.room', currentRoomId);
       subscribeRoom();
@@ -511,8 +899,8 @@
       return refreshRoom();
     }).catch(function (error) {
       if (restoreToken === roomRestoreSequence && currentUser && currentUser.id === userId) {
-        setRoomConnectionState(currentRoom ? 'reconnecting' : 'idle', currentRoom ? undefined : 'Could not check for an active room. Try again when your connection is stable.');
-        announce('Active online room could not be restored: ' + errorText(error), true);
+        setRoomConnectionState(currentRoom ? 'reconnecting' : 'idle', currentRoom ? undefined : 'Could not check for a saved room. Try again when your connection is stable.');
+        announce('Saved online room could not be restored: ' + errorText(error), true);
       }
       return null;
     });
@@ -550,11 +938,11 @@
     var userId = currentUser.id;
     var requestSequence = ++roomRefreshSequence;
     return Promise.all([
-      client.from('rooms').select('id,created_by,mode,capacity,status,updated_at').eq('id', requestedRoomId).maybeSingle(),
+      client.from('rooms').select(roomSelectColumns()).eq('id', requestedRoomId).maybeSingle(),
       client.from('room_members').select('user_id,seat,role,ready').eq('room_id', requestedRoomId),
       client.from('room_invites').select('invite_code').eq('room_id', requestedRoomId).limit(1).maybeSingle(),
       client.from('match_states').select('room_id,version,state,updated_at').eq('room_id', requestedRoomId).maybeSingle(),
-      client.from('ludo_chess_matches').select('room_id,version,state,updated_at').eq('room_id', requestedRoomId).maybeSingle()
+      client.from('ludo_chess_matches').select('room_id,version,state,draw_offer,updated_at').eq('room_id', requestedRoomId).maybeSingle()
     ]).then(function (results) {
       if (results.some(function (result) { return result.error; })) throw results.filter(function (result) { return result.error; })[0].error;
       if (!results[0].data) {
@@ -677,7 +1065,7 @@
       pendingMatchAction = null;
       sessionStorage.removeItem('crossfour.online.pending-match-action');
       if (currentRoomId === pending.room_id && currentRoom && (!currentRoom.matchState || Number(result.version) > Number(currentRoom.matchState.version))) {
-        currentRoom.matchState = { room_id: pending.room_id, version: result.version, state: result.state };
+        currentRoom.matchState = { room_id: pending.room_id, version: result.version, state: result.state, draw_offer: typeof result.draw_offer === 'undefined' ? null : result.draw_offer };
         renderMatch();
       }
       announce(result.duplicate ? 'The server confirmed this was already applied.' : 'Match state updated by the server.');
@@ -750,7 +1138,7 @@
     currentRoom = null;
     sessionStorage.setItem('crossfour.online.room', currentRoomId);
     setRoomConnectionState('connecting');
-    announce(result.status === 'waiting' ? 'Room ready. Share the code to invite another player.' : 'Joined the waiting room.');
+    announce(result.championship ? 'Championship match room opened. Both players are pre-seated and ready.' : result.status === 'waiting' ? 'Room ready. Share the code to invite another player.' : 'Joined the waiting room.');
     subscribeRoom();
     return refreshRoom();
   }
@@ -798,8 +1186,9 @@
     } else {
       capacity.disabled = false;
       if (capacityBeforeChess && Array.prototype.some.call(capacity.options, function (option) { return option.value === capacityBeforeChess; })) capacity.value = capacityBeforeChess;
-      $('online-mode-note').textContent = 'Classic Ludo and Ludo Chess are playable online. Mystery and Lucky Chaos remain offline modes.';
+      $('online-mode-note').textContent = 'Classic Ludo plays on the same board as offline. House rules lock when the room is created. Mystery and Lucky Chaos remain offline modes.';
     }
+    updateOnlineStakeControls();
   }
   function bindEvents() {
     $('btn-online').addEventListener('click', openOnline);
@@ -812,7 +1201,35 @@
     $('online-reset-request').addEventListener('click', requestPasswordReset);
     $('online-recovery-form').addEventListener('submit', updateRecoveredPassword);
     $('online-mode').addEventListener('change', updateRoomModeOptions);
+    $('online-entry-fee').addEventListener('change', updateOnlineStakeControls);
     $('online-capacity').addEventListener('change', function () { if ($('online-mode').value !== 'ludo_chess') capacityBeforeChess = $('online-capacity').value; });
+    $('online-championship-enter').addEventListener('click', function () {
+      if (!client || !currentUser || !onlineChampionshipsEnabled || onlineChampionshipBusy) return;
+      var fee = Number($('online-championship-fee').value);
+      onlineChampionshipBusy = true; updateOnlineStakeControls();
+      callRpc('enter_online_championship', { p_entry_fee: fee }).then(function (result) {
+        renderOnlineChampionship(result);
+        announce(result.status === 'waiting' ? 'Championship entry recorded. Your coins are held until the bracket fills; you can leave now for a refund.' : result.status === 'active' ? 'Championship status refreshed. Open your assigned match when ready.' : 'Championship status refreshed.');
+        refreshAccount();
+      }).catch(function (error) {
+        announce('Championship entry could not be completed: ' + errorText(error), true);
+      }).finally(function () { onlineChampionshipBusy = false; updateOnlineStakeControls(); });
+    });
+    $('online-championship-leave').addEventListener('click', function () {
+      if (!client || !currentUser || !onlineChampionshipsEnabled || onlineChampionshipBusy) return;
+      onlineChampionshipBusy = true; updateOnlineStakeControls();
+      callRpc('leave_online_championship', {}).then(function (result) {
+        announce('Waiting entry cancelled. ' + Number(result.entry_fee || 0).toLocaleString('en-US') + ' cloud coins were refunded.');
+        refreshAccount();
+      }).catch(function (error) {
+        announce('Championship entry could not be cancelled: ' + errorText(error), true);
+      }).finally(function () { onlineChampionshipBusy = false; updateOnlineStakeControls(); });
+    });
+    $('online-championship-open').addEventListener('click', function () {
+      if (!onlineChampionship || !onlineChampionship.room_id) return;
+      attachRoom({ room_id: onlineChampionship.room_id, status: 'waiting', championship: true })
+        .catch(function (error) { announce('Championship match could not be opened: ' + errorText(error), true); });
+    });
     updateRoomModeOptions();
     $('online-signout').addEventListener('click', function () {
       if (!client) return;
@@ -834,17 +1251,48 @@
           return refreshAccount().then(function () { return refreshRoom(); });
         }).catch(function (error) { announce('Profile update failed: ' + errorText(error), true); });
     });
+    function classicRulesPayload() {
+      var rules = window.__cf && window.__cf.save && window.__cf.save.rules;
+      if (!rules) return { rollStyle: 'star', safeSquares: true, captureToEnter: false, blocks: false, bonusOnCapture: true, bonusOnHome: true, arrows: false, noCapture: false };
+      return {
+        rollStyle: rules.rollStyle === 'classic' ? 'classic' : 'star',
+        safeSquares: !!rules.safeSquares, captureToEnter: !!rules.captureToEnter, blocks: !!rules.blocks,
+        bonusOnCapture: !!rules.bonusOnCapture, bonusOnHome: !!rules.bonusOnHome, arrows: !!rules.arrows, noCapture: !!rules.noCapture
+      };
+    }
+    function roomRpcArgs() {
+      var args = { p_mode: $('online-mode').value, p_capacity: Number($('online-capacity').value) };
+      if (onlineStakesEnabled) args.p_entry_fee = selectedOnlineEntryFee();
+      if (args.p_mode === 'classic') args.p_rules = classicRulesPayload();
+      return args;
+    }
+    function missingRulesRpc(error) {
+      var text = errorText(error);
+      return /create_room|quick_match|schema cache|Could not find the function|PGRST202/i.test(text);
+    }
     $('online-create-room').addEventListener('click', function () {
       if (!client) return;
-      callRpc('create_room', { p_mode: $('online-mode').value, p_capacity: Number($('online-capacity').value) })
-        .then(attachRoom)
-        .catch(function (error) { announce('Room could not be created: ' + errorText(error), true); });
+      var args = roomRpcArgs();
+      var useStakeRpc = onlineStakesEnabled;
+      callRpc(useStakeRpc ? 'create_wager_room' : 'create_room', args).then(attachRoom).catch(function (error) {
+        if (!useStakeRpc && args.p_rules && missingRulesRpc(error)) {
+          announce('This server has not applied the v1.4.0 rules migration, so house rules cannot be locked yet. Creating the room with the previous server rules.', true);
+          return callRpc('create_room', { p_mode: args.p_mode, p_capacity: args.p_capacity }).then(attachRoom);
+        }
+        announce('Room could not be created: ' + errorText(error), true);
+      });
     });
     $('online-quick-match').addEventListener('click', function () {
       if (!client) return;
-      callRpc('quick_match', { p_mode: $('online-mode').value, p_capacity: Number($('online-capacity').value) })
-        .then(attachRoom)
-        .catch(function (error) { announce('Matchmaking failed: ' + errorText(error), true); });
+      var args = roomRpcArgs();
+      var useStakeRpc = onlineStakesEnabled;
+      callRpc(useStakeRpc ? 'quick_match_wager' : 'quick_match', args).then(attachRoom).catch(function (error) {
+        if (!useStakeRpc && args.p_rules && missingRulesRpc(error)) {
+          announce('This server has not applied the v1.4.0 rules migration, so quick match cannot lock house rules yet. Searching with the previous server rules.', true);
+          return callRpc('quick_match', { p_mode: args.p_mode, p_capacity: args.p_capacity }).then(attachRoom);
+        }
+        announce('Matchmaking failed: ' + errorText(error), true);
+      });
     });
     $('online-join-room').addEventListener('click', function () { joinInvite($('online-join-code').value); });
     $('online-join-code').addEventListener('keydown', function (event) {
@@ -879,6 +1327,7 @@
     });
     $('online-roll').addEventListener('click', function () { submitMatchAction('roll_match', {}); });
     $('online-match-retry').addEventListener('click', runPendingMatchAction);
+    if ($('online-board-retry')) $('online-board-retry').addEventListener('click', runPendingMatchAction);
     $('online-chess-promotion').querySelectorAll('[data-promotion]').forEach(function (button) {
       button.addEventListener('click', function () {
         if (!pendingChessPromotion || pendingMatchAction) return;
@@ -888,7 +1337,22 @@
       });
     });
     $('online-chess-claim-draw').addEventListener('click', function () { submitMatchAction('claim_ludo_chess_draw', {}); });
+    $('online-chess-offer-draw').addEventListener('click', function () { submitMatchAction('offer_ludo_chess_draw', {}); });
+    $('online-chess-accept-draw').addEventListener('click', function () { submitMatchAction('respond_ludo_chess_draw', { p_response: 'accept' }); });
+    $('online-chess-decline-draw').addEventListener('click', function () { submitMatchAction('respond_ludo_chess_draw', { p_response: 'decline' }); });
+    $('online-chess-withdraw-draw').addEventListener('click', function () { submitMatchAction('respond_ludo_chess_draw', { p_response: 'withdraw' }); });
     $('online-chess-resign').addEventListener('click', function () { submitMatchAction('resign_ludo_chess', {}); });
+    $('online-chess-copy-pgn').addEventListener('click', copyChessPgn);
+    $('online-chess-back').addEventListener('click', function () {
+      chessPlayViewDismissed = true;
+      renderMatch();
+      $('online-chess-resume').focus({ preventScroll: true });
+    });
+    $('online-chess-resume').addEventListener('click', function () {
+      chessPlayViewDismissed = false;
+      renderMatch();
+      $('online-chess-screen-title').focus({ preventScroll: true });
+    });
     $('online-leave-room').addEventListener('click', function () {
       if (!currentRoomId) return;
       callRpc('leave_room', { p_room_id: currentRoomId })
@@ -904,13 +1368,22 @@
       if (!currentRoomId) { restoreActiveRoom(); return; }
       if (roomChannel && ['CHANNEL_ERROR', 'TIMED_OUT', 'CLOSED'].indexOf(roomChannelStatus) >= 0) clearRoomChannel();
       subscribeRoom();
-      refreshRoom();
+      var rejoin = currentRoom && currentRoom.mode === 'classic' && currentRoom.status === 'active'
+        ? callRpc('rejoin_match', { p_room_id: currentRoomId }).catch(function (error) {
+          if (!/rejoin_match|schema cache|Could not find the function|PGRST202/i.test(errorText(error))) announce('Rejoin failed: ' + errorText(error), true);
+          return null;
+        })
+        : Promise.resolve(null);
+      rejoin.then(function () { return refreshRoom(); });
     }
     window.addEventListener('online', refreshAfterReconnect);
     window.addEventListener('offline', function () {
       if (currentRoomId && currentUser) {
         setRoomConnectionState('reconnecting');
-        announce('Connection lost. The room will resynchronize before match actions resume.', true);
+        announce('Connection lost. You have a short reconnect window to rejoin the same seat. No computer takes your place.', true);
+        if (currentRoom && currentRoom.mode === 'classic' && currentRoom.status === 'active') {
+          callRpc('note_disconnect', { p_room_id: currentRoomId }).catch(function () {});
+        }
       }
     });
     window.addEventListener('focus', refreshAfterReconnect);
@@ -955,6 +1428,12 @@
     if (oldUserId && oldUserId !== nextUserId) {
       clearAccountChannels();
       clearRoomSelection(true);
+    }
+    if (identityChanged) {
+      onlineStakesEnabled = false;
+      onlineChampionshipsEnabled = false;
+      onlineChampionship = null;
+      onlineChampionshipSequence++;
     }
     if (!nextUser) {
       recoveryMode = false;
