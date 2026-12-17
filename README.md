@@ -8,7 +8,7 @@ Local modes include computer players (**Easy, Normal, Hard**), pass & play for 2
 **Privacy policy:** https://offerpk.github.io/offline-ludo/privacy.html
 **Android downloads (signed AAB/APK):** [Releases](https://github.com/OfferPk/offline-ludo/releases)
 
-> **Version status:** the source on `main` is **v1.9.4** (`package.json` and Android `versionName 1.9.4`, `versionCode 41`), and the latest published GitHub Release is **[v1.9.4](https://github.com/OfferPk/offline-ludo/releases/tag/v1.9.4)** — the downloadable APK/AAB in the install steps below is v1.9.4, and the browser version above serves the current `main` build.
+> **Version status:** the source on `main` is **v1.9.5** (`package.json` and Android `versionName 1.9.5`, `versionCode 42`), and the latest published GitHub Release is **[v1.9.4](https://github.com/OfferPk/offline-ludo/releases/tag/v1.9.4)** — the downloadable APK/AAB in the install steps below is v1.9.4, and the browser version above serves the current `main` build.
 
 ### Install on Android
 
@@ -138,7 +138,7 @@ Then bump the version, commit and tag. CI builds a new signed AAB. In AdMob, als
 ## Android build
 
 - Capacitor 8, appId **`com.offerpk.offlineludo`** (retained for Android update and email-confirmation/password-reset deep-link compatibility), name **Online Ludo** (launcher label), plugins `@capacitor-community/admob` 8.1.0, `@capacitor/haptics` 8, `@capacitor/app` 8.1.2 and `@capacitor/browser` 8.0.5.
-- `compileSdk`/`targetSdk` **36**, `minSdk` **24**, versionCode **41**, versionName **1.9.4** (in `android/app/build.gradle` / `android/variables.gradle`).
+- `compileSdk`/`targetSdk` **36**, `minSdk` **24**, versionCode **42**, versionName **1.9.5** (in `android/app/build.gradle` / `android/variables.gradle`).
 - Permissions: `INTERNET`, `ACCESS_NETWORK_STATE`, `AD_ID` (AdMob) and `VIBRATE` (haptics). No billing: the game has no purchases.
 
 ### CI (GitHub Actions)
@@ -172,7 +172,7 @@ ANDROID_KEYSTORE_FILE=/path/upload.jks KEYSTORE_PASSWORD=... KEY_ALIAS=upload KE
 
 See **[`store/LAUNCH-CHECKLIST.md`](store/LAUNCH-CHECKLIST.md)** (it opens with a Roman Urdu summary), [`store/listing-en.md`](store/listing-en.md) and [`store/play-console-answers.md`](store/play-console-answers.md).
 
-1. Bump `versionCode` (+1 every upload) and `versionName` in `android/app/build.gradle`, keep `package.json` `version` in step, and switch to your real AdMob IDs when ready (the repo still uses Google test IDs, `IS_TESTING: true`). The current source is **v1.9.4 / versionCode 41**, matching the latest published release **v1.9.4**.
+1. Bump `versionCode` (+1 every upload) and `versionName` in `android/app/build.gradle`, keep `package.json` `version` in step, and switch to your real AdMob IDs when ready (the repo still uses Google test IDs, `IS_TESTING: true`). The current source is **v1.9.5 / versionCode 42**, ahead of the latest published release **v1.9.4**.
 2. Tag the release, e.g. `git tag vX.Y.Z && git push origin vX.Y.Z` for the next version. CI attaches `offline-ludo-vX.Y.Z.aab` and `.apk` to a Release.
 3. Upload the `.aab` in Play Console with **Play App Signing** turned on. The CI keystore is your **upload key**.
 
