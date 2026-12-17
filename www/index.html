@@ -4,7 +4,19 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#12151b">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Online Ludo">
+  <meta name="color-scheme" content="dark light">
+  <meta name="format-detection" content="telephone=no">
   <meta name="description" content="Play Crossfour Ludo offline, pass and play, over a local Wi-Fi or hotspot peer room, or in online rooms with cloud profiles and server-validated matches.">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Online Ludo">
+  <meta property="og:description" content="Play Crossfour Ludo offline, pass and play, over a local Wi-Fi or hotspot peer room, or in online rooms with cloud profiles and server-validated matches.">
+  <meta property="og:url" content="https://offerpk.github.io/offline-ludo/">
+  <meta property="og:image" content="https://offerpk.github.io/offline-ludo/icon.png">
+  <meta name="twitter:card" content="summary">
   <title>Online Ludo</title>
   <link rel="icon" type="image/png" href="icon.png">
   <link rel="apple-touch-icon" href="icon.png">
@@ -16,6 +28,7 @@
   <link rel="stylesheet" href="css/setup-polish.css?v=1.9.3-ui">
 </head>
 <body>
+  <noscript><p style="margin:0;padding:24px 16px;font:600 16px/1.5 system-ui,sans-serif;text-align:center">Online Ludo needs JavaScript to run. Please turn JavaScript on in your browser and reload this page.<br>Online Ludo chalane ke liye JavaScript zaroori hai. Browser mein JavaScript on karke page dobara load karein.</p></noscript>
   <div id="app">
     <!-- HOME -->
     <section id="home" class="screen">
@@ -55,10 +68,10 @@
             <span class="mode-card-copy"><span class="mode-card-title"><span id="mode-daily-title">Daily Reward</span><em id="daily-dot" class="daily-dot hidden" aria-label="Ready to claim">●</em></span><span class="mode-card-subtitle" id="mode-daily-subtitle">7-day streak · today's challenge</span></span>
           </button>
           <div class="mode-grid">
-            <button id="btn-quick" class="btn plate"><span><em class="new-badge">NEW</em>Quick Ludo</span><small>2 tokens · fast games</small></button>
-            <button id="btn-team" class="btn plate"><span>Team Ludo</span><small>2v2 · partners opposite</small></button>
-            <button id="btn-arrow" class="btn plate"><span>Arrow Ludo</span><small>Jump +4 · 1 token out</small></button>
-            <button id="btn-friendly" class="btn plate"><span>Friendly</span><small>No captures · race home</small></button>
+            <button id="btn-quick" class="btn plate" type="button"><span><em class="new-badge">NEW</em>Quick Ludo</span><small>2 tokens · fast games</small></button>
+            <button id="btn-team" class="btn plate" type="button"><span>Team Ludo</span><small>2v2 · partners opposite</small></button>
+            <button id="btn-arrow" class="btn plate" type="button"><span>Arrow Ludo</span><small>Jump +4 · 1 token out</small></button>
+            <button id="btn-friendly" class="btn plate" type="button"><span>Friendly</span><small>No captures · race home</small></button>
           </div>
           <button id="home-scroll-hint" class="home-scroll-hint hidden" type="button" aria-label="Scroll down for more modes and options"><span>More modes &amp; tools</span><span aria-hidden="true">↓</span></button>
           <button id="btn-championship" class="championship-launch" type="button" aria-label="Open the eight-player Championship bracket">
@@ -99,10 +112,10 @@
           <span class="daily-spin-action" aria-hidden="true">SPIN ›</span>
         </button>
         <div class="home-row">
-          <button id="btn-skins" class="btn plate">Skins</button>
-          <button id="btn-vault" class="btn plate">Token Vault</button>
-          <button id="btn-rules" class="btn plate">Rules</button>
-          <button id="btn-settings" class="btn plate">Settings</button>
+          <button id="btn-skins" class="btn plate" type="button">Skins</button>
+          <button id="btn-vault" class="btn plate" type="button">Token Vault</button>
+          <button id="btn-rules" class="btn plate" type="button">Rules</button>
+          <button id="btn-settings" class="btn plate" type="button">Settings</button>
         </div>
         <button id="btn-community" class="community-launch" type="button" aria-label="Open leaderboard and referrals">
           <span class="community-launch-mark" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M16 3 28 12 23 28H9L4 12 16 3Z" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="m4 12 12 4 12-4M16 16v12M10 9l6 7 6-7" fill="none" stroke="currentColor" stroke-width="1.4"/></svg></span>
@@ -354,7 +367,7 @@
     <!-- SETUP -->
     <section id="setup" class="screen hidden">
       <header class="topbar">
-        <button id="btn-setup-back" class="icon-btn" aria-label="Back"><svg viewBox="0 0 24 24"><path d="M15.5 4.5 8 12l7.5 7.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <button id="btn-setup-back" class="icon-btn" aria-label="Back" type="button"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M15.5 4.5 8 12l7.5 7.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
         <h2 id="setup-title">New match</h2>
         <span class="icon-btn"></span>
       </header>
@@ -374,13 +387,13 @@
         <div class="rules-sum" id="rules-sum" role="group" aria-label="Current house rules"></div>
         <button id="btn-edit-rules" class="btn plate small-btn" type="button">Change house rules</button>
       </div>
-      <div class="setup-foot"><button id="btn-start" class="btn primary big"><span>Start match</span></button></div>
+      <div class="setup-foot"><button id="btn-start" class="btn primary big" type="button"><span>Start match</span></button></div>
     </section>
 
     <!-- GAME -->
     <section id="game" class="screen hidden">
       <header class="topbar">
-        <button id="btn-home" class="icon-btn" aria-label="Menu"><svg viewBox="0 0 24 24"><path d="M15.5 4.5 8 12l7.5 7.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <button id="btn-home" class="icon-btn" aria-label="Menu" type="button"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M15.5 4.5 8 12l7.5 7.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
         <div class="turn-banner" id="turn-banner">
           <div class="turn-label" id="turn-label">—</div>
           <span id="offline-turn-announcement" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></span>
@@ -389,7 +402,7 @@
         </div>
         <div class="topbar-actions">
           <button id="local-peer-open" class="icon-btn hidden" type="button" aria-label="Local room controls" title="Local room controls"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5a12 12 0 0 1 16 0M7.5 13a7 7 0 0 1 9 0M11 16.5a2 2 0 0 1 2 0M12 20h.01" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button>
-          <button id="btn-game-settings" class="icon-btn" aria-label="Settings"><svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="16" cy="7" r="2.3" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="10" cy="17" r="2.3" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
+          <button id="btn-game-settings" class="icon-btn" aria-label="Settings" type="button"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 7h10M18 7h2M4 17h4M12 17h8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="16" cy="7" r="2.3" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="10" cy="17" r="2.3" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
           <button id="btn-exit-match" class="exit-match" type="button" aria-label="Exit match" title="Exit match"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10.5 12 4l8 6.5V20h-6v-6h-4v6H4z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M8.5 9.5h7" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg><span>Home</span></button>
         </div>
       </header>
@@ -427,11 +440,11 @@
         </div>
         <div class="pods bottom"><div class="pod" data-slot="3"></div><div class="pod right" data-slot="2"></div></div>
         <div class="toolbar">
-          <button id="btn-undo" class="tool hidden" aria-label="Undo dice roll"><svg viewBox="0 0 24 24"><path d="M9 4 4 9l5 5M4.5 9H15a5 5 0 0 1 0 10h-3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span id="undo-label">Undo</span><em class="ad-badge hidden" id="undo-ad">▶ AD</em><i class="undo-bar" id="undo-bar"></i></button>
+          <button id="btn-undo" class="tool hidden" aria-label="Undo dice roll" type="button"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 4 4 9l5 5M4.5 9H15a5 5 0 0 1 0 10h-3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span id="undo-label">Undo</span><em class="ad-badge hidden" id="undo-ad">▶ AD</em><i class="undo-bar" id="undo-bar"></i></button>
           <div class="hint" id="hint" role="status" aria-live="polite" aria-atomic="true"></div>
           <span id="offline-roll-announcement" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></span>
           <span id="offline-move-announcement" class="offline-move-sr-only" role="status" aria-live="polite" aria-atomic="true"></span>
-          <button id="btn-chat" class="tool" aria-label="Quick chat"><svg viewBox="0 0 24 24"><path d="M4 5.5h16v10H10l-4.5 3.5v-3.5H4z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="9" cy="10.5" r="1.2" fill="currentColor"/><circle cx="12" cy="10.5" r="1.2" fill="currentColor"/><circle cx="15" cy="10.5" r="1.2" fill="currentColor"/></svg><span>Chat</span></button>
+          <button id="btn-chat" class="tool" aria-label="Quick chat" type="button"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 5.5h16v10H10l-4.5 3.5v-3.5H4z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="9" cy="10.5" r="1.2" fill="currentColor"/><circle cx="12" cy="10.5" r="1.2" fill="currentColor"/><circle cx="15" cy="10.5" r="1.2" fill="currentColor"/></svg><span>Chat</span></button>
         </div>
         <div id="chat" class="chat hidden">
           <div class="chat-phrases" id="chat-phrases"></div>
@@ -484,12 +497,12 @@
         <p id="r-championship" class="result-championship hidden" role="status" aria-live="polite"></p>
         <div id="r-summary" class="r-summary" aria-label="Match summary"></div>
         <div id="r-progress" class="r-progress"></div>
-        <button id="btn-r-double" class="btn rewarded-btn">▶ Watch an ad for 2× coins</button>
+        <button id="btn-r-double" class="btn rewarded-btn" type="button">▶ Watch an ad for 2× coins</button>
         <p id="r-practice" class="note r-practice hidden">Friendly Pass &amp; Play: no coins, small XP, doesn't count toward skin unlocks.</p>
         <p class="note tiny">Coins are virtual in-game rewards only. They cannot be bought or cashed out; offline entry fees use this device's local balance.</p>
         <div class="panel-actions">
-          <button id="btn-r-home" class="btn plate">Home</button>
-          <button id="btn-r-again" class="btn primary">Play again</button>
+          <button id="btn-r-home" class="btn plate" type="button">Home</button>
+          <button id="btn-r-again" class="btn primary" type="button">Play again</button>
         </div>
       </div>
     </div>
@@ -497,7 +510,7 @@
     <!-- CHAMPIONSHIP -->
     <div id="championship" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="championship-title" aria-describedby="championship-description">
       <div class="panel wide championship-panel">
-        <div class="panel-head"><h3 id="championship-title">8-player Championship</h3><button class="icon-btn close" data-close="championship" aria-label="Close">✕</button></div>
+        <div class="panel-head"><h3 id="championship-title">8-player Championship</h3><button class="icon-btn close" data-close="championship" aria-label="Close" type="button">✕</button></div>
         <p id="championship-description" class="note">Three rounds to the crown: Quarter-final → Semi-final → Final. Seven bracket matches total; you play your three-match path against offline opponents.</p>
         <div class="championship-bracket" aria-label="Three-round single-elimination bracket"><div><b>QUARTER-FINAL</b><span>You vs Ruby</span><span>Jade vs Saffron</span><span>Cobalt vs Pearl</span><span>Onyx vs Amber</span></div><i aria-hidden="true">›</i><div><b>SEMI-FINAL</b><span>QF winner vs QF winner</span><span>QF winner vs QF winner</span></div><i aria-hidden="true">›</i><div><b>FINAL</b><span>SF winner vs SF winner</span><span class="champ-crown">♛ Crown + coin jackpot</span></div></div>
         <label class="championship-entry" for="championship-entry-fee">Championship entry<select id="championship-entry-fee"><option value="50">50 coins · 400-coin jackpot</option><option value="100">100 coins · 800-coin jackpot</option><option value="500">500 coins · 4,000-coin jackpot</option></select></label>
@@ -509,7 +522,7 @@
     <!-- LOCAL PEER ROOM -->
     <div id="local-room" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="local-room-title" aria-describedby="local-room-description">
       <div class="panel wide local-room-panel">
-        <div class="panel-head"><h3 id="local-room-title">Local Room · two-phone Classic Ludo</h3><button class="icon-btn close" data-close="local-room" aria-label="Close">✕</button></div>
+        <div class="panel-head"><h3 id="local-room-title">Local Room · two-phone Classic Ludo</h3><button class="icon-btn close" data-close="local-room" aria-label="Close" type="button">✕</button></div>
         <p id="local-room-description" class="note">Connect two devices on the same Wi-Fi or hotspot with a local WebRTC data channel. No Supabase, STUN/TURN service, or internet signaling is used. Host controls the game state; keep both apps open and nearby.</p>
         <ol class="local-room-steps"><li>Host creates an offer and shows its QR.</li><li>Joiner scans/copies it, pastes it here, and creates an answer.</li><li>Host scans/copies the answer, pastes it, then connects.</li></ol>
         <p class="note tiny local-room-warning">A phone camera's built-in QR reader can copy the signal text; manual paste is the fallback. Some hotspots isolate devices, so local connection cannot be guaranteed. This peer mode is not server-authoritative or cheat-proof.</p>
@@ -541,8 +554,8 @@
         <h3 id="confirm-title">Start a new match?</h3>
         <p id="confirm-text">Your saved match will be replaced.</p>
         <div class="panel-actions">
-          <button id="confirm-no" class="btn plate">Cancel</button>
-          <button id="confirm-yes" class="btn primary">Start</button>
+          <button id="confirm-no" class="btn plate" type="button">Cancel</button>
+          <button id="confirm-yes" class="btn primary" type="button">Start</button>
         </div>
       </div>
     </div>
@@ -553,10 +566,10 @@
         <h3 id="menu-title" tabindex="-1">Match paused</h3>
         <p id="menu-note" class="note">Your match is saved automatically. You can continue it later from the home screen.</p>
         <div class="panel-actions col">
-          <button id="btn-m-resume" class="btn primary">Resume</button>
-          <button id="btn-m-rules" class="btn plate">Rules</button>
-          <button id="btn-m-restart" class="btn plate">Restart with same players</button>
-          <button id="btn-m-home" class="btn plate">Save &amp; go home</button>
+          <button id="btn-m-resume" class="btn primary" type="button">Resume</button>
+          <button id="btn-m-rules" class="btn plate" type="button">Rules</button>
+          <button id="btn-m-restart" class="btn plate" type="button">Restart with same players</button>
+          <button id="btn-m-home" class="btn plate" type="button">Save &amp; go home</button>
         </div>
       </div>
     </div>
@@ -564,7 +577,7 @@
     <!-- STATS -->
     <div id="stats" class="overlay hidden">
       <div class="panel wide">
-        <div class="panel-head"><h3>Player Profile &amp; Roadmap</h3><button class="icon-btn close" data-close="stats" aria-label="Close">✕</button></div>
+        <div class="panel-head"><h3>Player Profile &amp; Roadmap</h3><button class="icon-btn close" data-close="stats" aria-label="Close" type="button">✕</button></div>
         <div class="profile-snapshot"><span id="profile-avatar-frame" class="profile-avatar-frame" aria-hidden="true"><span>✦</span></span><span class="profile-snapshot-copy"><small>LOCAL PLAYER · LEVEL <b id="profile-level">1</b></small><b id="profile-xp">0 XP</b><span>Offline progress stays on this device.</span></span></div>
         <div id="stats-body" class="stats-grid"></div>
         <section class="match-history" aria-labelledby="history-title"><div class="history-head"><h4 id="history-title">Recent matches</h4><button id="btn-clear-history" class="btn plate small-btn" type="button">Clear history</button></div><div class="seg history-filter" id="history-filter" role="group" aria-label="Filter recent matches"><button type="button" data-filter="all" class="on" aria-pressed="true">All</button><button type="button" data-filter="ranked" aria-pressed="false">Ranked</button><button type="button" data-filter="practice" aria-pressed="false">Practice</button></div><p id="history-empty" class="note">Finished matches on this device appear here. Pass &amp; Play games with no computer seats are marked Practice.</p><ol id="history-list" class="history-list"></ol></section>
@@ -575,9 +588,9 @@
     <!-- SKINS -->
     <div id="skins" class="overlay hidden">
       <div class="panel wide">
-        <div class="panel-head"><h3>Skins</h3><div class="coins"><span class="coin-ico"></span><span class="coins-val">0</span></div><button class="icon-btn close" data-close="skins" aria-label="Close">✕</button></div>
+        <div class="panel-head"><h3>Skins</h3><div class="coins"><span class="coin-ico"></span><span class="coins-val">0</span></div><button class="icon-btn close" data-close="skins" aria-label="Close" type="button">✕</button></div>
         <p class="note">Cosmetic only. Earn coins by finishing matches. Token Evolution unlocks with coins or wins. Coins can't be bought, bet or cashed out.</p>
-        <div class="tabs" id="skin-tabs"><button data-tab="boards" class="on">Boards</button><button data-tab="dice">Dice</button><button data-tab="tokenskins">Tokens</button><button data-tab="tokens">Evolution</button></div>
+        <div class="tabs" id="skin-tabs"><button data-tab="boards" class="on" type="button">Boards</button><button data-tab="dice" type="button">Dice</button><button data-tab="tokenskins" type="button">Tokens</button><button data-tab="tokens" type="button">Evolution</button></div>
         <div id="skin-grid" class="skin-grid"></div>
       </div>
     </div>
@@ -585,7 +598,7 @@
     <!-- DAILY (v1.8.2) -->
     <div id="daily" class="overlay hidden" role="dialog" aria-labelledby="daily-title">
       <div class="panel wide daily-panel">
-        <div class="panel-head"><h3 id="daily-title">Daily Reward</h3><div class="coins"><span class="coin-ico"></span><span class="coins-val">0</span></div><button class="icon-btn close" data-close="daily" aria-label="Close">✕</button></div>
+        <div class="panel-head"><h3 id="daily-title">Daily Reward</h3><div class="coins"><span class="coin-ico"></span><span class="coins-val">0</span></div><button class="icon-btn close" data-close="daily" aria-label="Close" type="button">✕</button></div>
         <p class="note">Come back each day (your phone's local date). Miss a day and the streak starts again from Day 1. Coins are cosmetic only — they can't be bought, bet or cashed out.</p>
         <div id="daily-cal" class="daily-cal" role="list"></div>
         <p class="note daily-msg" id="daily-msg"></p>
@@ -599,7 +612,7 @@
     <!-- TOKEN VAULT (v1.8.0) -->
     <div id="vault" class="overlay hidden" role="dialog" aria-labelledby="vault-title">
       <div class="panel wide">
-        <div class="panel-head"><h3 id="vault-title">Token Vault</h3><div class="coins"><span class="coin-ico"></span><span class="coins-val">0</span></div><button class="icon-btn close" data-close="vault" aria-label="Close">✕</button></div>
+        <div class="panel-head"><h3 id="vault-title">Token Vault</h3><div class="coins"><span class="coin-ico"></span><span class="coins-val">0</span></div><button class="icon-btn close" data-close="vault" aria-label="Close" type="button">✕</button></div>
         <p class="note">Cosmetic only. Unlock free with win / capture milestones, or with coins earned in matches. Coins can't be bought, bet or cashed out. Kills and wins count while a skin is equipped.</p>
         <p class="note vault-count" id="vault-count"></p>
         <div id="vault-list" class="vault-list"></div>
@@ -609,8 +622,8 @@
     <!-- RULES -->
     <div id="rules" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="rules-title">
       <div class="panel wide">
-        <div class="panel-head"><h3 id="rules-title" tabindex="-1">Rules</h3><button class="icon-btn close" data-close="rules" aria-label="Close">✕</button></div>
-        <div class="tabs" id="rules-tabs"><button data-tab="basics" class="on">Basics</button><button data-tab="rolls">Rolls</button><button data-tab="mystery">Mystery</button><button data-tab="lucky">Lucky</button><button data-tab="modes">Modes</button><button data-tab="house">House</button></div>
+        <div class="panel-head"><h3 id="rules-title" tabindex="-1">Rules</h3><button class="icon-btn close" data-close="rules" aria-label="Close" type="button">✕</button></div>
+        <div class="tabs" id="rules-tabs"><button data-tab="basics" class="on" type="button">Basics</button><button data-tab="rolls" type="button">Rolls</button><button data-tab="mystery" type="button">Mystery</button><button data-tab="lucky" type="button">Lucky</button><button data-tab="modes" type="button">Modes</button><button data-tab="house" type="button">House</button></div>
         <div class="rules-page" data-page="basics">
           <ul class="rules-list">
             <li>2–4 players, 4 tokens each. The first to bring all 4 tokens home to the centre wins; the others are ranked 2nd, 3rd and 4th.</li>
@@ -686,7 +699,7 @@
     <!-- SETTINGS -->
     <div id="settings" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="settings-title">
       <div class="panel">
-        <div class="panel-head"><h3 id="settings-title" tabindex="-1">Settings</h3><button id="btn-settings-close" class="icon-btn close" data-close="settings" aria-label="Close">✕</button></div>
+        <div class="panel-head"><h3 id="settings-title" tabindex="-1">Settings</h3><button id="btn-settings-close" class="icon-btn close" data-close="settings" aria-label="Close" type="button">✕</button></div>
         <label class="row"><span>Sound effects</span><input type="checkbox" id="set-sound"><i class="sw"></i></label>
         <label class="row"><span>Vibration <small>dice roll and capture impact</small></span><input type="checkbox" id="set-haptics"><i class="sw"></i></label>
         <label class="row"><span>Auto-move when only one move</span><input type="checkbox" id="set-auto"><i class="sw"></i></label>
@@ -705,7 +718,7 @@
         </section>
         <div class="sect">House rules <small>(new matches)</small></div>
         <p id="rule-lock-note" class="note hidden">Locked for this online room. The host chose these when the table was created.</p>
-        <div class="row nolabel"><span>Roll style</span><div class="seg mini" id="rule-style"><button data-v="star">Star</button><button data-v="classic">Classic</button></div></div>
+        <div class="row nolabel"><span>Roll style</span><div class="seg mini" id="rule-style"><button data-v="star" type="button">Star</button><button data-v="classic" type="button">Classic</button></div></div>
         <label class="row"><span>Safe squares <small>start squares &amp; stars</small></span><input type="checkbox" id="rule-safeSquares"><i class="sw"></i></label>
         <label class="row"><span>Capture to enter home</span><input type="checkbox" id="rule-captureToEnter"><i class="sw"></i></label>
         <label class="row"><span>Blocks <small>2 tokens on a square can't be passed</small></span><input type="checkbox" id="rule-blocks"><i class="sw"></i></label>
@@ -728,15 +741,15 @@
         </section>
         <div class="panel-actions col">
           <a class="btn plate" href="privacy.html">Privacy policy</a>
-          <button id="btn-privacy-options" class="btn plate hidden">Ad privacy options</button>
-          <button id="btn-reset" class="btn plate danger">Reset progress</button>
+          <button id="btn-privacy-options" class="btn plate hidden" type="button">Ad privacy options</button>
+          <button id="btn-reset" class="btn plate danger" type="button">Reset progress</button>
         </div>
         <p class="ver">Crossfour v1.9.2 · © OfferPk</p>
       </div>
     </div>
 
     <div id="save-warning" class="save-warning hidden" role="status" aria-live="assertive" aria-atomic="true"></div>
-    <div id="toast" class="toast hidden"></div>
+    <div id="toast" class="toast hidden" role="status" aria-live="polite" aria-atomic="true"></div>
   </div>
 
   <div id="tip-card" class="tip-card hidden" role="status" aria-live="polite"><b id="tip-title"></b><p id="tip-text"></p><button id="tip-ok" class="btn primary" type="button">Got it</button></div>
