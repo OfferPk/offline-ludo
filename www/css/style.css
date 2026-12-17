@@ -1348,6 +1348,11 @@ body.light .theme-card, body.light .theme-preview-card { border-color: rgba(77,1
 .online-history-load-more { display: block; width: 100%; margin-top: 10px; }
 .online-history-more-status { margin: 8px 0 0; color: var(--muted); font-size: 10px; text-align: center; }
 .online-history-list .online-history-players { color: var(--ink); font-size: 11px; font-weight: 650; line-height: 1.45; overflow-wrap: anywhere; }
+.online-history-filters { display: flex; flex-wrap: wrap; gap: 7px; margin: 8px 0 5px; }
+.online-history-filters .btn { flex: 1 1 auto; min-height: 40px; padding: 7px 10px; font-size: 11px; white-space: nowrap; }
+.online-history-filters .btn[aria-pressed="true"] { color: var(--accent); border-color: rgba(244,183,64,.5); background: rgba(244,183,64,.1); }
+.online-history-filter-status { min-height: 1em; margin: 0 0 8px; color: var(--muted); font-size: 10px; line-height: 1.4; }
+.online-history-list li[hidden] { display: none !important; }
 .online-mode-note { margin: 6px 1px 10px; font-size: 11px !important; }
 .online-stake-note { margin: 0 1px 10px; color: var(--muted); font-size: 11px !important; line-height: 1.45; }
 .online-championship-card { margin: 12px 0; padding: 12px; border: 1px solid rgba(244,183,64,.28); border-radius: 13px; background: linear-gradient(135deg, rgba(244,183,64,.07), rgba(255,255,255,.018)); }
@@ -1958,6 +1963,7 @@ body.light .online-room-connection[data-state="ended"] { color: #11744f !importa
 body.light .online-history-outcome[data-outcome="win"] { color: #11744f; background: rgba(24,160,116,.1); }
 body.light .online-history-outcome[data-outcome="loss"] { color: #b42318; background: rgba(180,35,24,.08); }
 body.light .online-history-outcome[data-outcome="live"] { color: #1f6aa5; background: rgba(31,106,165,.09); }
+body.light .online-history-filters .btn[aria-pressed="true"] { color: #7a5300; border-color: rgba(176,112,16,.35); background: rgba(244,183,64,.15); }
 /* The dedicated online Ludo Chess surface is always dark: give it dark tokens on light skins too. */
 body.light .online-chess-screen { --ink: #eef1f5; --muted: #9ba6b0; --surface: rgba(255,255,255,.05); --surface-edge: rgba(255,255,255,.1); }
 body.light .online-chess-screen .btn:not(.primary):not(.rewarded-btn) { background: rgba(255,255,255,.06); border-color: rgba(255,255,255,.14); box-shadow: none; }

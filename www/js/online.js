@@ -714,6 +714,7 @@
     list.replaceChildren();
     historyRows.forEach(function (match) {
       var item = document.createElement('li');
+      item.dataset.historyMode = match.mode === 'ludo_chess' ? 'ludo_chess' : 'classic';
       var title = document.createElement('b');
       title.textContent = modeLabel(match.mode) + ' · ' + historyStatusLabel(match.status);
       var outcome = historyOutcome(match, currentUser && currentUser.id);
