@@ -49,7 +49,8 @@ async function testWaitingRoomRestoration(page) {
   });
   await page.reload({ waitUntil: 'networkidle0', timeout: 30000 });
   await page.click('#btn-online');
-  await page.waitForFunction(() => !document.querySelector('#online-room-card').classList.contains('hidden') && document.querySelector('#online-room-mode').textContent === 'Classic · 2 seats', { timeout: 5000 });
+  await page.waitForFunction(() => !document.querySelector('#online-room-card').classList.contains('hidden') && document.querySelector('#online-room-mode').textContent.startsWith('Classic · 2 seats'), { timeout: 5000 });
+  assert.equal(await page.$eval('#online-room-mode', el => el.textContent), 'Classic · 2 seats · free', 'restored waiting room shows its mode, seats, and free entry');
   assert.match(await page.$eval('#online-room-status', el => el.textContent), /Waiting for players/, 'a fresh session restores the existing waiting-room lobby');
   assert.equal(await page.evaluate(() => sessionStorage.getItem('crossfour.online.room')), 'resume-waiting-classic', 'discovery persists the restored waiting-room ID for subsequent refreshes');
   assert.equal(await page.$eval('#online-match-panel', el => el.classList.contains('hidden')), true, 'waiting-room recovery does not fabricate an active match state');
