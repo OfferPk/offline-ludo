@@ -754,7 +754,13 @@ async function testWaitingRoomRestoration(page) {
       await page.evaluate(() => window.__mockBackend.emit('match_history', { event: 'INSERT', new: { id: 'history-one', user_id: 'user-one' } }));
 
     await page.evaluate(() => document.querySelector('#btn-home').click());
+    const leaveCallsBeforeActiveLeave = await page.evaluate(() => window.__mockBackend.rpcCalls.filter(call => call.name === 'leave_room').length);
     await page.click('#online-leave-room');
+    await page.waitForSelector('#confirm:not(.hidden)');
+    assert.equal(await page.$eval('#confirm-title', el => el.textContent), 'Leave active match?', 'leaving an active match asks for confirmation first');
+    assert.equal(await page.$eval('#confirm-yes', el => el.textContent), 'Leave match', 'the active-match confirmation labels the destructive action');
+    assert.equal(await page.evaluate(() => window.__mockBackend.rpcCalls.filter(call => call.name === 'leave_room').length), leaveCallsBeforeActiveLeave, 'no leave request is sent before the player confirms');
+    await page.click('#confirm-yes');
     await page.waitForFunction(() => document.querySelector('#online-room-card').classList.contains('hidden'));
     await page.$eval('#online-capacity', el => { el.value = '3'; el.dispatchEvent(new Event('change', { bubbles: true })); });
     await page.select('#online-mode', 'ludo_chess');
@@ -1111,8 +1117,30 @@ async function testWaitingRoomRestoration(page) {
     await page.waitForFunction(() => document.querySelector('#online-status').textContent.includes('Account creation failed: Unable to create account'));
     await page.evaluate(() => { window.__mockBackend.failAuth = null; });
     await page.$eval('#online-password', el => { el.value = 'synthetic-signup-password'; });
+    // A restored room may legitimately announce over the signup message, so
+    // record announcements instead of racing to poll the transient status.
+    await page.evaluate(() => {
+      window.__signupAnnouncements = [];
+      const status = document.querySelector('#online-status');
+      new MutationObserver(() => window.__signupAnnouncements.push(status.textContent))
+        .observe(status, { childList: true, characterData: true, subtree: true });
+    });
     await page.click('#online-signup');
-    await page.waitForFunction(() => !document.querySelector('#online-account-panel').classList.contains('hidden') && document.querySelector('#online-status').textContent.includes('Account created and signed in.'));
+    await page.waitForFunction(() => !document.querySelector('#online-account-panel').classList.contains('hidden') && document.querySelector('#online-auth-panel').classList.contains('hidden')).catch(async error => {
+      const state = await page.evaluate(() => ({
+        status: document.querySelector('#online-status').textContent,
+        accountHidden: document.querySelector('#online-account-panel').classList.contains('hidden'),
+        authHidden: document.querySelector('#online-auth-panel').classList.contains('hidden'),
+        confirmHidden: document.querySelector('#confirm').classList.contains('hidden'),
+        email: document.querySelector('#online-email').value,
+        signupDisabled: document.querySelector('#online-signup').disabled,
+        sessionEmail: window.__mockBackend.session && window.__mockBackend.session.user.email,
+        authCalls: window.__mockBackend.authCalls.map(call => call.method)
+      }));
+      console.error('Signup failure diagnostics:', JSON.stringify(state), 'page errors:', errors);
+      throw error;
+    });
+    assert.ok((await page.evaluate(() => window.__signupAnnouncements)).includes('Account created and signed in.'), 'successful signup announces account creation even if room restoration announces afterwards');
     assert.equal(await page.$eval('#online-password', el => el.value), '', 'password field is cleared after account creation');
     const signupCall = await page.evaluate(() => window.__mockBackend.authCalls.find(call => call.method === 'signUp'));
     assert.equal(signupCall.redirectTo, undefined, 'signup does not request a confirmation-email redirect');
