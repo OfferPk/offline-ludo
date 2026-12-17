@@ -164,8 +164,8 @@ async function openHistoryPage(browser, url, origin, viewport) {
       status: document.querySelector('#online-history-more-status').textContent
     }));
     assert.equal(initial.titles.length, 10, 'the first page displays ten records');
-    assert.equal(initial.titles[0], 'Classic · completed', 'the newest record appears first');
-    assert.equal(initial.titles[1], 'Ludo Chess · completed', 'newest-first order is preserved across modes');
+    assert.equal(initial.titles[0], 'Classic · Completed', 'the newest record appears first');
+    assert.equal(initial.titles[1], 'Ludo Chess · Completed', 'newest-first order is preserved across modes');
     assert.equal(initial.emptyHidden, true, 'the empty-history prompt disappears when records exist');
     assert.equal(initial.buttonHidden, false, 'the load-more control appears when an older page exists');
     assert.equal(initial.status, 'Showing 10 recent tables.', 'the page status is announced politely');

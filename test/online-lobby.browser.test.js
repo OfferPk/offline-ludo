@@ -644,7 +644,7 @@ async function testWaitingRoomRestoration(page) {
     await page.waitForFunction(() => document.querySelector('#online-ready').textContent === 'Mark not ready');
     await page.click('#online-start-room');
       await page.waitForFunction(() => document.querySelector('#online-room-status').textContent.includes('validated by the server'));
-    await page.waitForFunction(() => document.querySelector('#online-history-list').textContent.includes('Classic · active'));
+    await page.waitForFunction(() => document.querySelector('#online-history-list').textContent.includes('Classic · Active'));
       await page.waitForFunction(() => !document.querySelector('#online-match-panel').classList.contains('hidden') && document.querySelector('#online-match-version').textContent === 'Version 0');
     const recoveryRpcStart = await page.evaluate(() => window.__mockBackend.rpcCalls.length);
     await page.evaluate(() => {
