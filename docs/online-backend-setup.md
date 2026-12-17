@@ -22,6 +22,8 @@ Two additive follow-on migrations are present in the repository but were **not a
 
 The frontend keeps the bracket disabled until the authenticated backend capability advertises the Championship migration. Applying only the first migration enables ordinary Classic wager rooms but leaves the bracket hidden; to release both requested features, apply and verify both migrations in timestamp order. Neither migration is applied in the current production backend, so online rooms remain free.
 
+This branch also proposes `20261007011000_expire_stale_waiting_rooms.sql`; it is **not applied** to the live project. It adds an authenticated, batch-limited cleanup that cancels only waiting rooms at least 24 hours old, matching the existing invite lifetime. The client invokes it before room recovery and Quick Match; active matches, room memberships, history, and wallets are untouched. Cleanup is best-effort, so a temporary RPC failure does not block matchmaking or room recovery.
+
 ## Email/password authentication
 
 Supabase Auth email/password signup is enabled and email confirmation is disabled (`mailer_autoconfirm` is on). Signup immediately returns a signed-in session. Email/password is the only sign-in method supported by this portal.
