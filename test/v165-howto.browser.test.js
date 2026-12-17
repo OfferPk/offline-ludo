@@ -59,7 +59,7 @@ const measure = () => {
   const r = id => { const b = document.getElementById(id).getBoundingClientRect(); return { l: b.left, r: b.right, t: b.top, b: b.bottom, w: b.width, h: b.height }; };
   const cards = ['btn-vs-ai', 'btn-lucky', 'btn-mystery', 'btn-pass'].map(r);
   const grid = document.querySelector('#home .mode-grid').getBoundingClientRect();
-  const row = document.querySelector('#home .home-row').getBoundingClientRect();
+  const row = document.querySelector('#home .home-nav-grid').getBoundingClientRect();
   const gap = parseFloat(getComputedStyle(document.querySelector('#home .home-actions')).rowGap);
   const title = document.querySelector('.howto-open-copy b'), sub = document.querySelector('.howto-open-copy small');
   return {

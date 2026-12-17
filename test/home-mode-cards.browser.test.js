@@ -44,7 +44,7 @@ function ok(condition, message) {
           return s.display !== 'none' && s.visibility === 'visible' && Number(s.opacity) > 0 && r.width > 0 && r.height > 0 && r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight;
         };
         const actions = document.querySelector('#home .home-actions');
-        const utility = document.querySelector('#home .home-row');
+        const utility = document.querySelector('#home .home-nav-grid');
         const community = document.querySelector('#btn-community');
         const buttonData = buttons.map(button => {
           const title = document.getElementById(button.getAttribute('aria-labelledby'));
@@ -76,11 +76,32 @@ function ok(condition, message) {
           distinctIcons: new Set(buttons.map(button => button.querySelector('.mode-card-icon svg').innerHTML)).size === 4,
           cards: buttonData,
           compact: boxes.every(box => box.width > 0 && box.height >= 88 && box.height <= 128),
-          belowGrid: utilityBox.top >= cardsBottom && communityBox.top >= utilityBox.bottom,
-          utilitiesPresent: ['btn-skins', 'btn-rules', 'btn-settings', 'btn-community'].every(id => {
+          belowGrid: utilityBox.top >= cardsBottom && communityBox.top >= utilityBox.top && communityBox.bottom <= utilityBox.bottom + 1,
+          utilitiesPresent: ['btn-skins', 'btn-vault', 'btn-rules', 'btn-settings', 'btn-community'].every(id => {
             const element = document.getElementById(id), style = getComputedStyle(element), box = element.getBoundingClientRect();
             return style.display !== 'none' && style.visibility === 'visible' && box.width > 0 && box.height > 0;
           }),
+          navGrid: (() => {
+            const gridEl = document.querySelector('#home .home-nav-grid');
+            const cards = [...gridEl.querySelectorAll('.home-nav-card')];
+            const boxes = cards.map(card => card.getBoundingClientRect());
+            return {
+              twoColumns: getComputedStyle(gridEl).gridTemplateColumns.trim().split(/\s+/).length === 2,
+              count: cards.length,
+              labelled: cards.slice(0, 4).every(card => {
+                const title = document.getElementById(card.getAttribute('aria-labelledby'));
+                const note = document.getElementById(card.getAttribute('aria-describedby'));
+                return !!title && !!note && card.querySelector('.home-nav-icon svg');
+              }),
+              rows: Math.abs(boxes[0].top - boxes[1].top) < 2 && Math.abs(boxes[2].top - boxes[3].top) < 2 && boxes[2].top > boxes[0].top,
+              leaderboardSpans: boxes[4].width > boxes[0].width * 1.8 && boxes[4].top > boxes[2].top,
+              touch: boxes.every(box => box.height >= 44)
+            };
+          })(),
+          statsProgress: (() => {
+            const bar = document.querySelector('#btn-stats .lvl-bar');
+            return bar.getAttribute('role') === 'progressbar' && bar.getAttribute('aria-valuemin') === '0' && bar.getAttribute('aria-valuemax') === '100' && bar.getAttribute('aria-valuenow') !== null;
+          })(),
           horizontalFit: document.documentElement.scrollWidth <= innerWidth,
           gridStyle: getComputedStyle(buttons[0]).backdropFilter
         };
@@ -89,11 +110,12 @@ function ok(condition, message) {
       ok(layout.cards.every(card => card.visible && card.hitTarget), width + '×' + height + ': every card is visibly rendered and its center is clickable');
       ok(layout.cards.every(card => card.native && card.labelled && card.described && card.boldTitle && card.subtleSubtitle && card.distinctIcon), width + '×' + height + ': cards expose native button semantics, named titles, descriptions, distinct decorative icons, and clear text hierarchy');
       ok(layout.distinctIcons && layout.compact && layout.gridStyle.includes('blur'), width + '×' + height + ': crystal cards have four unique icons and compact frosted styling');
-      ok(layout.belowGrid && layout.utilitiesPresent && layout.horizontalFit, width + '×' + height + ': Skins, Rules, Settings, and Leaderboard remain in order below the grid without horizontal overflow');
+      ok(layout.navGrid.twoColumns && layout.navGrid.count === 5 && layout.navGrid.labelled && layout.navGrid.rows && layout.navGrid.leaderboardSpans && layout.navGrid.touch && layout.statsProgress, width + '×' + height + ': game tools render as labelled nav cards (2×2 plus full-width Leaderboard) and level progress is a progressbar');
+      ok(layout.belowGrid && layout.utilitiesPresent && layout.horizontalFit, width + '×' + height + ': Skins, Token Vault, Rules, Settings, and Leaderboard nav cards remain below the grid without horizontal overflow');
       await page.evaluate(() => { const home = document.getElementById('home'); home.scrollTop = home.scrollHeight; });
       const utilitiesReachable = await page.evaluate(() => {
         const dock = document.querySelector('.home-dock').getBoundingClientRect();
-        return ['btn-skins', 'btn-rules', 'btn-settings', 'btn-community'].every(id => {
+        return ['btn-skins', 'btn-vault', 'btn-rules', 'btn-settings', 'btn-community'].every(id => {
           const button = document.getElementById(id), box = button.getBoundingClientRect();
           const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
           return box.top >= 0 && box.bottom <= dock.top && (hit === button || button.contains(hit));

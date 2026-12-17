@@ -360,7 +360,7 @@
     var wallet = $('btn-coins');
     if (wallet) wallet.setAttribute('aria-label', save.coins.toLocaleString('en-US') + ' local coins. Open skins or choose an optional offline entry fee.');
   }
-  function setLevel() { var l = L.levelFromXp(save.xp); $('lvl-badge').textContent = l.level; $('lvl-badge').classList.toggle('has-crown', !!(save.flags.crownFrame || save.flags.championshipCrown)); $('lvl-badge').title = save.flags.championshipCrown ? 'Tournament Champion' : save.flags.crownFrame ? 'Crown Frame unlocked' : 'Player level ' + l.level; $('lvl-fill').style.width = Math.round(l.into / l.need * 100) + '%'; }
+  function setLevel() { var l = L.levelFromXp(save.xp); $('lvl-badge').textContent = l.level; $('lvl-badge').classList.toggle('has-crown', !!(save.flags.crownFrame || save.flags.championshipCrown)); $('lvl-badge').title = save.flags.championshipCrown ? 'Tournament Champion' : save.flags.crownFrame ? 'Crown Frame unlocked' : 'Player level ' + l.level; var progress = Math.round(l.into / l.need * 100); $('lvl-fill').style.width = progress + '%'; $('lvl-fill').parentNode.setAttribute('aria-valuenow', progress); }
   function board() { for (var i = 0; i < SK.BOARDS.length; i++) if (SK.BOARDS[i].id === save.board) return SK.BOARDS[i]; return SK.BOARDS[0]; }
   function dice() { for (var i = 0; i < SK.DICE.length; i++) if (SK.DICE[i].id === save.dice) return SK.DICE[i]; return SK.DICE[0]; }
   function seatColor(s) { return board().seats[s]; }

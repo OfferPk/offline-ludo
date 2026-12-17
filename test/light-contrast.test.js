@@ -89,7 +89,7 @@ block.replace(/\/\*[\s\S]*?\*\//g, '').replace(/@media[^{]*\{/g, '').split('}').
 });
 assert.ok(selectors.length > 60, 'light rules: ' + selectors.length);
 for (const s of selectors) assert.ok(/^body\.light\b/.test(s), 'scoped to body.light: ' + s);
-for (const needle of ['.mode-card-icon', '.mode-card-subtitle', '.lvl-bar', '.howto-card', '.howto-open', '.home-row .btn', '.home-chess-launch', '#mode-seg', '.presets button[aria-pressed="true"]', '.online-eyebrow', '.overlay.exit-confirm .panel', '.online-chess-screen']) {
+for (const needle of ['.mode-card-icon', '.mode-card-subtitle', '.lvl-bar', '.howto-card', '.howto-open', '.home-nav-card', '.home-chess-launch', '#mode-seg', '.presets button[aria-pressed="true"]', '.online-eyebrow', '.overlay.exit-confirm .panel', '.online-chess-screen']) {
   assert.ok(selectors.some(s => s.includes(needle)), 'light override for ' + needle);
 }
 console.log('  ok - ' + selectors.length + ' v1.6.4 selectors, all scoped to body.light');
