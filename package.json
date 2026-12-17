@@ -26,6 +26,8 @@
     "test:online-classic-standings:browser": "node test/online-classic-standings.browser.test.js",
     "test:online-classic-result-share": "node test/online-classic-result-share.test.js",
     "test:online-classic-result-share:browser": "node test/online-classic-result-share.browser.test.js",
+    "test:online-room-status": "node test/online-room-status-announcement.browser.test.js",
+    "test:online-room-seat-order": "node test/online-room-seat-order.browser.test.js",
     "test:online-readiness": "node test/online-lobby.browser.test.js --readiness-only",
     "test:online-classic-next-room": "node test/online-classic-next-room.browser.test.js",
     "test:online-invite-availability": "node test/online-invite-availability.browser.test.js",
