@@ -162,6 +162,7 @@ async function testWaitingRoomRestoration(page) {
         let patch = null;
         let filters = [];
         let maxRows = null;
+        let rangeBounds = null;
         function matches(row) {
           return filters.every(filter => filter.kind === 'eq'
             ? String(row[filter.field]) === String(filter.value)
@@ -175,7 +176,8 @@ async function testWaitingRoomRestoration(page) {
               return { data: null, error: null };
             }
             const rows = matchedRows.map(row => JSON.parse(JSON.stringify(row)));
-            const limited = maxRows === null ? rows : rows.slice(0, maxRows);
+            const ranged = rangeBounds === null ? rows : rows.slice(rangeBounds.from, rangeBounds.to + 1);
+            const limited = maxRows === null ? ranged : ranged.slice(0, maxRows);
             const result = { data: single ? (limited[0] || null) : limited, error: null };
             if (state.delayNextRead && state.delayNextRead.table === table) {
               const delayMs = state.delayNextRead.ms;
@@ -192,6 +194,7 @@ async function testWaitingRoomRestoration(page) {
           in(field, values) { filters.push({ kind: 'in', field, values }); return builder; },
           order() { return builder; },
           limit(value) { maxRows = value; return builder; },
+          range(from, to) { rangeBounds = { from, to }; return builder; },
           maybeSingle() { return execute(true); },
           then(resolve, reject) { return execute(false).then(resolve, reject); }
         };
