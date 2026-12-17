@@ -18,6 +18,7 @@
     "test:community": "node test/community.test.js",
     "test:online-ui": "node test/online-lobby.browser.test.js",
     "test:online-readiness": "node test/online-lobby.browser.test.js --readiness-only",
+    "test:online-classic-next-room": "node test/online-classic-next-room.browser.test.js",
     "test:online-invite-availability": "node test/online-invite-availability.browser.test.js",
     "test:online-classic-navigation": "node test/online-classic-navigation.browser.test.js",
     "test:online-history": "node test/online-history.browser.test.js",
