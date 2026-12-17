@@ -213,12 +213,12 @@ body.light #home .mode-card:focus-visible {
 body.light #home :is(button, a):focus-visible {
   outline-color: #1d5f96;
 }
-#home .home-row .btn {
-  min-height: 44px;
+#home .home-nav-card {
+  min-height: 64px;
 }
 @media (hover: hover) {
   #home .mode-grid .btn:hover,
-  #home .home-row .btn:hover {
+  #home .home-nav-card:hover {
     transform: translateY(-1px);
     filter: brightness(1.07);
   }
@@ -232,7 +232,7 @@ body.light #home :is(button, a):focus-visible {
 }
 @media (prefers-reduced-motion: reduce) {
   #home .mode-grid .btn,
-  #home .home-row .btn,
+  #home .home-nav-card,
   #home .daily-spin-launch,
   #home .local-room-launch,
   #home .online-launch,

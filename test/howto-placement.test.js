@@ -27,7 +27,7 @@ ok(!/\?v=1\.6\.4"/.test(html) && new RegExp('css/style\\.css\\?v=' + esc).test(h
 
 // Markup order inside .home-actions: 4 mode cards -> quick-mode grid -> How to play -> end of group.
 const actionsStart = html.indexOf('<div class="home-actions"');
-const actionsEnd = html.indexOf('<div class="home-row">');
+const actionsEnd = html.indexOf('<div class="home-nav-grid"');
 const actions = html.slice(actionsStart, actionsEnd);
 const at = s => actions.indexOf(s);
 ok(at('id="btn-pass"') > 0 && at('class="mode-grid"') > at('id="btn-pass"'), 'quick-mode grid follows the four mode cards directly');
