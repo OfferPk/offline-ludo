@@ -253,10 +253,10 @@ body.light .m-stars i { color: rgba(0,0,0,.32); }
 /* Scrolling lists should not chain-scroll the panel behind them. */
 .vault-list, .history-list { overscroll-behavior: contain; scrollbar-gutter: stable; }
 .tip-card { left: max(12px, env(safe-area-inset-left, 0px)); right: max(12px, env(safe-area-inset-right, 0px)); }
-/* Low-end mode: stop the infinite decorative loops, keep one-shot capture/landing feedback. */
+/* Low-end mode: stop the infinite decorative loops. The legal-token ring-breathe is a
+   functional move cue, not decoration, so it keeps breathing even on low-end devices. */
 body.lowfx .pc .sk-flame, body.lowfx .pc .sk-flame-core, body.lowfx .pc .sk-stars, body.lowfx .pc .sk-prism,
-body.lowfx .pc .sk-circuit, body.lowfx .pc .sk-sweep, body.lowfx .pc .jugnu, body.lowfx .pc .gem-core,
-body.lowfx .pc.is-turn::before, body.lowfx .pc.sel::before { animation: none !important; }
+body.lowfx .pc .sk-circuit, body.lowfx .pc .sk-sweep, body.lowfx .pc .jugnu, body.lowfx .pc .gem-core { animation: none !important; }
 body.lowfx .pc .sk-sweep { opacity: 0; }
 /* Small phones: the vault row (preview + info + nowrap stats + button) was cramped at 320/360px. */
 @media (max-width: 380px) {
