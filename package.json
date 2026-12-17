@@ -18,6 +18,7 @@
     "test:online-ui": "node test/online-lobby.browser.test.js",
     "test:online-history-pagination": "node test/online-history-pagination.browser.test.js",
     "test:online-invite-retry": "node test/online-invite-link-retry.browser.test.js",
+    "test:online-recovery": "node test/online-lobby.browser.test.js --realtime-recovery-only",
     "test:skins:browser": "node test/skins.browser.test.js",
     "test:storage-protection": "node test/storage-protection.browser.test.js",
     "test:yard-pads": "node test/v162-yard-pads.browser.test.js",
