@@ -102,6 +102,7 @@ async function testWaitingRoomRestoration(page) {
       const state = window.__mockBackend = {
         clientCalls: [], authCalls: [], rpcCalls: [], channels: [], authListeners: [],
         removedChannels: 0, activeRoomId: null, failRpc: null, failAuth: null, session: resumeFixture && resumeFixture.session || null,
+        delayRpc: null, delayRpcMs: 0,
         delayNextRead: null,
         actionResponses: {}, chessActionResponses: {}, championship: null, rollCount: 0, forceChessStale: false, dropChessResponseAfterCommit: false, dropNextDrawResponseAfterCommit: false,
         tables: resumeFixture && resumeFixture.tables || {
@@ -360,6 +361,29 @@ async function testWaitingRoomRestoration(page) {
                 match.state = nextState;
                 data = { room_id: args.p_room_id, action_id: args.p_action_id, duplicate: false, version: match.version, state: nextState };
                 state.emit('match_states', { event: 'UPDATE', new: match });
+              } else if (name === 'expire_grace') {
+                const match = state.tables.match_states.find(row => row.room_id === args.p_room_id);
+                const room = state.tables.rooms.find(row => row.id === args.p_room_id);
+                const grace = match && match.state.grace;
+                if (!grace || Number(grace.until) > Date.now()) {
+                  return Promise.resolve({ data: null, error: { message: 'Reconnect grace has not expired', code: '55000' } });
+                }
+                const abandoned = (match.state.abandoned || []).concat(Number(grace.seat));
+                const nextState = Object.assign({}, match.state, { grace: null, abandoned: Array.from(new Set(abandoned)) });
+                const activeSeats = (nextState.players || []).filter(seat => !nextState.abandoned.includes(Number(seat)) && !(nextState.ranking || []).includes(Number(seat)));
+                if (activeSeats.length < 2) {
+                  nextState.phase = 'over';
+                  nextState.result = 'abandoned';
+                  nextState.turn_deadline = null;
+                  if (room) room.status = 'completed';
+                  const history = state.tables.match_history.find(row => row.room_id === args.p_room_id);
+                  if (history) Object.assign(history, { status: 'completed', result: { result: 'abandoned', state: nextState }, finished_at: new Date().toISOString() });
+                }
+                match.version++;
+                match.state = nextState;
+                data = { room_id: args.p_room_id, version: match.version, state: nextState };
+                state.emit('match_states', { event: 'UPDATE', new: match });
+                if (room) state.emit('rooms', { event: 'UPDATE', new: room });
               } else if (name === 'ludo_chess_move') {
                 const match = state.tables.ludo_chess_matches.find(row => row.room_id === args.p_room_id);
                 const request = { type: 'chess_move', expected_version: args.p_expected_version, from: args.p_from, to: args.p_to, promotion: args.p_promotion };
@@ -443,6 +467,10 @@ async function testWaitingRoomRestoration(page) {
                 state.activeRoomId = null;
                 data = { left: true };
               }
+              if (state.delayRpc === name) {
+                state.delayRpc = null;
+                return new Promise(resolve => setTimeout(() => resolve({ data, error: null }), state.delayRpcMs));
+              }
               return Promise.resolve({ data, error: null });
             },
             channel: makeChannel,
@@ -521,6 +549,24 @@ async function testWaitingRoomRestoration(page) {
     assert.match(await page.$eval('#online-profile-handle', el => el.textContent), /@alice123/, 'cloud profile handle loads');
     await page.waitForFunction(() => window.__mockBackend.channels.some(channel => channel.name.startsWith('crossfour-wallet-')) && window.__mockBackend.channels.some(channel => channel.name.startsWith('crossfour-profile-')) && window.__mockBackend.channels.some(channel => channel.name.startsWith('crossfour-history-')));
 
+    if (process.env.ONLINE_ROOM_REQUEST_LOCK_ONLY === '1') {
+      const roomRequestCount = await page.evaluate(() => window.__mockBackend.rpcCalls.length);
+      await page.evaluate(() => { window.__mockBackend.delayRpc = 'create_room'; window.__mockBackend.delayRpcMs = 350; });
+      await page.click('#online-create-room');
+      await page.waitForFunction(() => document.querySelector('#online-create-room').disabled && document.querySelector('#online-quick-match').disabled);
+      assert.equal(await page.$eval('#online-create-room', button => button.getAttribute('aria-busy')), 'true', 'room creation exposes its pending state accessibly');
+      await page.evaluate(() => {
+        ['online-create-room', 'online-quick-match'].forEach(id => document.getElementById(id).dispatchEvent(new MouseEvent('click', { bubbles: true })));
+      });
+      await new Promise(resolve => setTimeout(resolve, 60));
+      const overlappingRoomRequests = await page.evaluate(start => window.__mockBackend.rpcCalls.slice(start).map(call => call.name), roomRequestCount);
+      assert.deepEqual(overlappingRoomRequests, ['create_room'], 'rapid repeated create/quick-match events cannot start a second room request');
+      await page.waitForFunction(() => !document.querySelector('#online-room-card').classList.contains('hidden') && document.querySelector('#online-create-room').getAttribute('aria-busy') === null);
+      assert.equal(await page.$eval('#online-create-room', button => button.disabled), false, 'room controls unlock after the server response and room refresh complete');
+      console.log('Online room request single-flight browser regression passed.');
+      return;
+    }
+
     await page.$eval('#online-profile-name', el => { el.value = 'Alice Online'; });
     await page.click('#online-profile-form button[type="submit"]');
     await page.waitForFunction(() => document.querySelector('#online-profile-name').value === 'Alice Online');
@@ -597,22 +643,73 @@ async function testWaitingRoomRestoration(page) {
     await page.waitForFunction(() => document.querySelector('#online-history-list').textContent.includes('Classic · active'));
       await page.waitForFunction(() => !document.querySelector('#online-match-panel').classList.contains('hidden') && document.querySelector('#online-match-version').textContent === 'Version 0');
       await page.waitForFunction(() => !document.querySelector('#game').classList.contains('hidden') && document.querySelector('#board') && document.querySelector('#online-match-pieces').classList.contains('hidden'));
+      const matchBeforeGrace = await page.evaluate(() => {
+        const backend = window.__mockBackend;
+        const match = backend.tables.match_states.find(row => row.room_id === 'host-room');
+        const history = backend.tables.match_history.find(row => row.room_id === 'host-room');
+        return { version: match.version, state: JSON.parse(JSON.stringify(match.state)), historyStatus: history.status };
+      });
+      await page.evaluate(() => {
+        const backend = window.__mockBackend;
+        const match = backend.tables.match_states.find(row => row.room_id === 'host-room');
+        match.state = Object.assign({}, match.state, {
+          players: [0, 1, 2],
+          pieces: [match.state.pieces[0], match.state.pieces[1], [-1, -1, -1, -1], null],
+          grace: { seat: 1, until: Date.now() + 400 },
+          abandoned: []
+        });
+        backend.emit('match_states', { event: 'UPDATE', new: match });
+      });
+      await page.waitForFunction(() => {
+        const backend = window.__mockBackend;
+        const match = backend.tables.match_states.find(row => row.room_id === 'host-room');
+        return backend.rpcCalls.some(call => call.name === 'expire_grace') && match.state.phase === 'roll' && match.state.abandoned.includes(1);
+      });
+      const graceExpiryResult = await page.evaluate(() => {
+        const backend = window.__mockBackend;
+        const match = backend.tables.match_states.find(row => row.room_id === 'host-room');
+        return { calls: backend.rpcCalls.filter(call => call.name === 'expire_grace'), version: match.version, state: match.state, roomStatus: backend.tables.rooms.find(row => row.id === 'host-room').status };
+      });
+      assert.equal(graceExpiryResult.calls.length, 1, 'an expired reconnect window invokes the authoritative expiry RPC once');
+      assert.equal(graceExpiryResult.calls[0].args.p_room_id, 'host-room', 'grace expiry is scoped to the active room');
+      assert.equal(graceExpiryResult.state.abandoned.includes(1), true, 'the disconnected seat is marked abandoned after its grace period');
+      assert.equal(graceExpiryResult.state.phase, 'roll', 'the game continues while two of three seats remain active');
+      assert.equal(graceExpiryResult.roomStatus, 'active', 'one abandonment does not prematurely complete a room with two active players');
+      if (process.env.ONLINE_GRACE_ONLY === '1') {
+        assert.deepEqual(errors, [], 'the grace-expiry browser flow has no uncaught page errors');
+        console.log('Online reconnect-grace browser regression passed (room-scoped RPC, abandoned seat, remaining active players continue).');
+        return;
+      }
+      await page.evaluate(saved => {
+        const backend = window.__mockBackend;
+        const match = backend.tables.match_states.find(row => row.room_id === 'host-room');
+        const room = backend.tables.rooms.find(row => row.id === 'host-room');
+        const history = backend.tables.match_history.find(row => row.room_id === 'host-room');
+        // Keep the authoritative version monotonic: expire_grace already
+        // advanced it, and refreshRoom rightly ignores a rewound version.
+        match.state = saved.state;
+        room.status = 'active'; history.status = saved.historyStatus;
+        backend.emit('match_states', { event: 'UPDATE', new: match });
+        backend.emit('rooms', { event: 'UPDATE', new: room });
+        backend.emit('match_history', { event: 'UPDATE', new: history });
+      }, matchBeforeGrace);
+      await page.waitForFunction(() => document.querySelector('#online-match-version').textContent === 'Version 1' && document.querySelector('#online-room-status').textContent.includes('match is active') && window.__cf.game && window.__cf.game.st.players.length === 2 && !(window.__cf.game.st.abandoned || []).length);
       await page.evaluate(() => { window.__mockBackend.failRpc = 'roll_match'; });
       await page.evaluate(() => document.querySelector('#game .pod[data-seat="0"] .pdice').click());
       await page.waitForFunction(() => document.querySelector('#online-status').textContent.includes('Retry uses the same action ID.'));
       const firstRollId = await page.evaluate(() => window.__mockBackend.rpcCalls.findLast(call => call.name === 'roll_match').args.p_action_id);
       await page.evaluate(() => { window.__mockBackend.failRpc = null; });
       await page.click('#online-match-retry');
-      await page.waitForFunction(() => document.querySelector('#online-match-version').textContent === 'Version 1' && document.querySelector('#online-match-dice').textContent.includes('rolled 6'));
+      await page.waitForFunction(() => document.querySelector('#online-match-version').textContent === 'Version 2' && document.querySelector('#online-match-dice').textContent.includes('rolled 6'));
       await page.evaluate(() => document.querySelector('#game .pod[data-seat="0"] .pdice').click());
-      await page.waitForFunction(() => document.querySelector('#online-match-version').textContent === 'Version 2' && document.querySelector('#online-match-turn').textContent.includes('choose a legal token move'));
+      await page.waitForFunction(() => document.querySelector('#online-match-version').textContent === 'Version 3' && document.querySelector('#online-match-turn').textContent.includes('choose a legal token move'));
       await page.waitForFunction(() => {
         const g = window.__cf && window.__cf.game;
         const pawn = document.querySelector('#pieces .pc[data-seat="0"][data-piece="0"]');
         return g && g.online && g.st.phase === 'move' && g.st.moves.some(m => m.piece === 0) && !window.__cf.busy && pawn && !pawn.disabled;
       });
       await page.click('#pieces .pc[data-seat="0"][data-piece="0"]');
-      await page.waitForFunction(() => document.querySelector('#online-match-version').textContent === 'Version 3' && window.__cf.game && window.__cf.game.st.pieces[0][0] === 0, { timeout: 10000 }).catch(async error => {
+      await page.waitForFunction(() => document.querySelector('#online-match-version').textContent === 'Version 4' && window.__cf.game && window.__cf.game.st.pieces[0][0] === 0, { timeout: 10000 }).catch(async error => {
         const state = await page.evaluate(() => ({
           status: document.querySelector('#online-status') && document.querySelector('#online-status').textContent,
           version: document.querySelector('#online-match-version') && document.querySelector('#online-match-version').textContent,
@@ -632,7 +729,13 @@ async function testWaitingRoomRestoration(page) {
       await page.evaluate(() => window.__mockBackend.emit('match_history', { event: 'INSERT', new: { id: 'history-one', user_id: 'user-one' } }));
 
     await page.evaluate(() => document.querySelector('#btn-home').click());
+    const leaveCallsBeforeActiveLeave = await page.evaluate(() => window.__mockBackend.rpcCalls.filter(call => call.name === 'leave_room').length);
     await page.click('#online-leave-room');
+    await page.waitForSelector('#confirm:not(.hidden)');
+    assert.equal(await page.$eval('#confirm-title', el => el.textContent), 'Leave active match?', 'leaving an active match asks for confirmation first');
+    assert.equal(await page.$eval('#confirm-yes', el => el.textContent), 'Leave match', 'the active-match confirmation labels the destructive action');
+    assert.equal(await page.evaluate(() => window.__mockBackend.rpcCalls.filter(call => call.name === 'leave_room').length), leaveCallsBeforeActiveLeave, 'no leave request is sent before the player confirms');
+    await page.click('#confirm-yes');
     await page.waitForFunction(() => document.querySelector('#online-room-card').classList.contains('hidden'));
     await page.$eval('#online-capacity', el => { el.value = '3'; el.dispatchEvent(new Event('change', { bubbles: true })); });
     await page.select('#online-mode', 'ludo_chess');
@@ -989,8 +1092,30 @@ async function testWaitingRoomRestoration(page) {
     await page.waitForFunction(() => document.querySelector('#online-status').textContent.includes('Account creation failed: Unable to create account'));
     await page.evaluate(() => { window.__mockBackend.failAuth = null; });
     await page.$eval('#online-password', el => { el.value = 'synthetic-signup-password'; });
+    // A restored room may legitimately announce over the signup message, so
+    // record announcements instead of racing to poll the transient status.
+    await page.evaluate(() => {
+      window.__signupAnnouncements = [];
+      const status = document.querySelector('#online-status');
+      new MutationObserver(() => window.__signupAnnouncements.push(status.textContent))
+        .observe(status, { childList: true, characterData: true, subtree: true });
+    });
     await page.click('#online-signup');
-    await page.waitForFunction(() => !document.querySelector('#online-account-panel').classList.contains('hidden') && document.querySelector('#online-status').textContent.includes('Account created and signed in.'));
+    await page.waitForFunction(() => !document.querySelector('#online-account-panel').classList.contains('hidden') && document.querySelector('#online-auth-panel').classList.contains('hidden')).catch(async error => {
+      const state = await page.evaluate(() => ({
+        status: document.querySelector('#online-status').textContent,
+        accountHidden: document.querySelector('#online-account-panel').classList.contains('hidden'),
+        authHidden: document.querySelector('#online-auth-panel').classList.contains('hidden'),
+        confirmHidden: document.querySelector('#confirm').classList.contains('hidden'),
+        email: document.querySelector('#online-email').value,
+        signupDisabled: document.querySelector('#online-signup').disabled,
+        sessionEmail: window.__mockBackend.session && window.__mockBackend.session.user.email,
+        authCalls: window.__mockBackend.authCalls.map(call => call.method)
+      }));
+      console.error('Signup failure diagnostics:', JSON.stringify(state), 'page errors:', errors);
+      throw error;
+    });
+    assert.ok((await page.evaluate(() => window.__signupAnnouncements)).includes('Account created and signed in.'), 'successful signup announces account creation even if room restoration announces afterwards');
     assert.equal(await page.$eval('#online-password', el => el.value), '', 'password field is cleared after account creation');
     const signupCall = await page.evaluate(() => window.__mockBackend.authCalls.find(call => call.method === 'signUp'));
     assert.equal(signupCall.redirectTo, undefined, 'signup does not request a confirmation-email redirect');
