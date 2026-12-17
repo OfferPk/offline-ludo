@@ -67,6 +67,9 @@
   var onlineChampionshipBusy = false;
   var onlineChampionshipSequence = 0;
   var startRoomRequestRoomId = '';
+  var classicTurnCue = window.OnlineClassicTurnCue ? window.OnlineClassicTurnCue.create(function () {
+    if (window.SFX && typeof window.SFX.turn === 'function') window.SFX.turn();
+  }) : null;
   var sdkLoading = null;
   var staleRoomCleanupPromise = null;
   var nativeCallbackConfigured = false;
@@ -1503,6 +1506,7 @@
       chessReviewIndex = null;
       setChessPlayScreen(false);
       chessAnnouncementRoomId = ''; chessAnnouncementVersion = null; chessAnnouncementState = null; chessAnnouncementDrawOffer = null; $('online-chess-announcement').textContent = '';
+      if (classicTurnCue) classicTurnCue.reset();
       if (window.__cf && window.__cf.clearOnline) window.__cf.clearOnline();
       return;
     }
@@ -1515,6 +1519,7 @@
     // later state.grace entry, and it clears itself for chess/inactive/over.
     scheduleMultiSeatGraceExpiry(room);
     if (isChess) {
+      if (classicTurnCue) classicTurnCue.reset();
       var nextChessVersion = Number(record.version);
       var nextDrawOffer = record.draw_offer || null;
       if (chessAnnouncementRoomId !== room.id) {
@@ -1538,6 +1543,10 @@
     var turnMember = room.roster.find(function (member) { return Number(member.seat) === Number(state.turn); });
     var isMyTurn = !!(myMember && Number(myMember.seat) === Number(state.turn));
     var turnName = turnMember ? turnMember.displayName || turnMember.handle || 'Player' : 'The current player';
+    if (!isChess && classicTurnCue) {
+      if (room.status === 'active') classicTurnCue.update(room.id, record.version, state, myMember ? Number(myMember.seat) : null);
+      else classicTurnCue.reset();
+    }
     $('online-match-version').textContent = 'Version ' + record.version;
     $('online-match-eyebrow').textContent = isChess ? 'LUDO CHESS · LIVE STATE' : 'ONLINE CLASSIC · LIVE STATE';
     $('online-match-heading').textContent = isChess ? (state.phase === 'over' ? 'Game complete' : 'Move ' + (state.fullmove || 1)) : (state.phase === 'over' ? (state.result === 'abandoned' ? 'Match abandoned' : 'Match complete') : 'Turn ' + ((state.turn_count || 0) + 1));
