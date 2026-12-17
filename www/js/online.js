@@ -56,6 +56,7 @@
   var onlineChampionshipBusy = false;
   var onlineChampionshipSequence = 0;
   var sdkLoading = null;
+  var staleRoomCleanupPromise = null;
   var nativeCallbackConfigured = false;
   var authSessionGeneration = 0;
   var staleRoomJoinResult = Object.freeze({});
@@ -384,12 +385,28 @@
     if (window.__cf && window.__cf.clearOnline) window.__cf.clearOnline();
     renderRoom();
   }
-  function callRpc(name, args) {
+  function invokeRpc(name, args) {
     if (!client) return Promise.reject(new Error('Online services are not configured yet.'));
     return client.rpc(name, args).then(function (result) {
       if (result.error) throw result.error;
       return rpcObject(result.data);
     });
+  }
+  function cleanupStaleWaitingRooms() {
+    if (!client || !currentUser) return Promise.resolve(0);
+    if (staleRoomCleanupPromise) return staleRoomCleanupPromise;
+    var request = Promise.resolve().then(function () {
+      return invokeRpc('expire_stale_waiting_rooms', {});
+    }).catch(function () { return 0; });
+    staleRoomCleanupPromise = request.finally(function () { staleRoomCleanupPromise = null; });
+    return staleRoomCleanupPromise;
+  }
+  function callRpc(name, args) {
+    if (!client) return Promise.reject(new Error('Online services are not configured yet.'));
+    if (name === 'quick_match' || name === 'quick_match_wager') {
+      return cleanupStaleWaitingRooms().then(function () { return invokeRpc(name, args); });
+    }
+    return invokeRpc(name, args);
   }
   function openOnline() {
     home.classList.add('hidden');
@@ -1812,7 +1829,9 @@
     subscribeProfile();
     subscribeHistory();
     if (pendingInvite) attemptPendingInvite();
-    else restoreActiveRoom();
+    else cleanupStaleWaitingRooms().then(function () {
+      if (currentUser && currentUser.id === userId && !recoveryMode) restoreActiveRoom();
+    });
     return userId;
   }
   function applyAuthSession(event, session) {
