@@ -326,12 +326,13 @@
     var line = $('online-room-connection');
     if (!line) return;
     line.dataset.state = state;
-    line.textContent = message || ({
+    var connectionText = message || ({
       connecting: 'Restoring the latest server match state…',
       connected: 'Connected · server match state is up to date.',
       reconnecting: 'Reconnecting · actions are paused until the latest server state is restored.',
       ended: 'Room ended · final authoritative match state is available.'
     }[state] || '');
+    if (line.textContent !== connectionText) line.textContent = connectionText;
     if (currentRoom) renderMatch();
   }
   function removeRealtimeChannel(channel) {
@@ -1898,7 +1899,9 @@
         unavailable.code = 'ROOM_UNAVAILABLE';
         throw unavailable;
       }
-      var roster = results[1].data || [];
+      var roster = (results[1].data || []).slice().sort(function (a, b) {
+        return Number(a.seat) - Number(b.seat);
+      });
       if (!roster.some(function (member) { return member.user_id === userId; })) {
         var notMember = new Error('Your room membership is no longer active.');
         notMember.code = 'ROOM_UNAVAILABLE';

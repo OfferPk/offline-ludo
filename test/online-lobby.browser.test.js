@@ -735,7 +735,7 @@ async function captureRoomPreview(page) {
       console.log('Online Ludo Ready-toggle browser checks passed (duplicate submission blocked; success and failure both clear pending state).');
       return;
     }
-    assert.match(await page.$eval('#online-room-roster', el => el.textContent), /Alice Online[\s\S]*Bob/, 'matchmaking loads a room roster with cloud names');
+    assert.match(await page.$eval('#online-room-roster', el => el.textContent), /Bob[\s\S]*Seat 1[\s\S]*Alice Online[\s\S]*Seat 2/, 'matchmaking loads a room roster with cloud names in assigned seat order');
     await page.evaluate(() => {
       const state = window.__mockBackend;
       const bob = state.tables.profiles.find(row => row.id === 'user-two');
