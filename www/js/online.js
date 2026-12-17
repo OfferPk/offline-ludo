@@ -36,10 +36,13 @@
   var createRoomInFlight = false;
   var roomRestoreSequence = 0;
   var roomRestorePromise = null;
+  var multiGraceExpiryTimer = null;
+  var multiGraceExpiryKey = '';
+  var multiGraceExpiryInFlightKey = '';
+  var multiGraceRetryKey = '';
+  var multiGraceRetryAt = 0;
   var roomRestoreUserId = '';
   var roomRestoreRoomId = '';
-  var graceExpiryTimer = null;
-  var graceExpiryKey = '';
   var walletChannel = null;
   var profileChannel = null;
   var historyChannel = null;
@@ -230,50 +233,93 @@
   function removeRealtimeChannel(channel) {
     if (client && channel) client.removeChannel(channel);
   }
-  function clearGraceExpiryTimer() {
-    if (graceExpiryTimer) window.clearTimeout(graceExpiryTimer);
-    graceExpiryTimer = null;
-    graceExpiryKey = '';
+  function clearMultiGraceExpiry() {
+    if (multiGraceExpiryTimer) window.clearTimeout(multiGraceExpiryTimer);
+    multiGraceExpiryTimer = null;
+    multiGraceExpiryKey = '';
+    multiGraceRetryKey = '';
+    multiGraceRetryAt = 0;
   }
-  function scheduleGraceExpiry(roomId, state) {
-    var grace = state && state.grace;
-    var seat = Number(grace && grace.seat);
-    var until = Number(grace && grace.until);
-    if (!roomId || !grace || !Number.isInteger(seat) || !Number.isFinite(until) || until <= 0 || state.phase === 'over') {
-      clearGraceExpiryTimer();
+  function earliestDisconnectedRoomMember(room) {
+    var earliest = null;
+    (room && Array.isArray(room.roster) ? room.roster : []).forEach(function (member) {
+      if (!member || !member.disconnected_at) return;
+      var disconnectedAt = Date.parse(member.disconnected_at);
+      var seat = Number(member.seat);
+      if (!Number.isInteger(seat) || !Number.isFinite(disconnectedAt)) return;
+      var candidate = { seat: seat, disconnectedAt: disconnectedAt, until: disconnectedAt + 20000 };
+      if (!earliest || candidate.until < earliest.until) earliest = candidate;
+    });
+    return earliest;
+  }
+  function scheduleMultiSeatGraceExpiry(room) {
+    var state = room && room.matchState && room.matchState.state;
+    if (!room || room.id !== currentRoomId || room.mode !== 'classic' || room.status !== 'active' ||
+        !currentUser || !state || state.phase === 'over' || roomConnectionState === 'ended') {
+      clearMultiGraceExpiry();
       return;
     }
-    var key = roomId + ':' + seat + ':' + until;
-    if (key === graceExpiryKey) return;
-    clearGraceExpiryTimer();
-    graceExpiryKey = key;
+    var disconnected = earliestDisconnectedRoomMember(room);
+    if (!disconnected) {
+      clearMultiGraceExpiry();
+      return;
+    }
+    var key = room.id + ':' + disconnected.seat + ':' + disconnected.disconnectedAt;
+    if (key === multiGraceExpiryKey && (multiGraceExpiryTimer || multiGraceExpiryInFlightKey === key)) return;
+    if (multiGraceExpiryTimer) window.clearTimeout(multiGraceExpiryTimer);
+    multiGraceExpiryTimer = null;
+    if (key !== multiGraceRetryKey) {
+      multiGraceRetryKey = '';
+      multiGraceRetryAt = 0;
+    }
+    multiGraceExpiryKey = key;
+
     function later(delay) {
-      if (currentRoomId === roomId && graceExpiryKey === key) {
-        graceExpiryTimer = window.setTimeout(expire, delay);
+      if (currentRoomId === room.id && multiGraceExpiryKey === key) {
+        multiGraceExpiryTimer = window.setTimeout(expire, delay);
       }
     }
     function expire() {
-      graceExpiryTimer = null;
-      if (currentRoomId !== roomId || graceExpiryKey !== key) return;
-      if (!currentUser || roomConnectionState !== 'connected') {
-        later(3000);
+      multiGraceExpiryTimer = null;
+      if (currentRoomId !== room.id || multiGraceExpiryKey !== key) return;
+      if (multiGraceExpiryInFlightKey) { later(1000); return; }
+      if (!currentUser || roomConnectionState !== 'connected') { later(3000); return; }
+      var currentCandidate = earliestDisconnectedRoomMember(currentRoom);
+      if (!currentCandidate || currentCandidate.seat !== disconnected.seat || currentCandidate.disconnectedAt !== disconnected.disconnectedAt) {
+        scheduleMultiSeatGraceExpiry(currentRoom);
         return;
       }
-      callRpc('expire_grace', { p_room_id: roomId }).then(function (result) {
-        if (currentRoomId !== roomId || graceExpiryKey !== key) return;
-        var remaining = result && result.state && result.state.grace;
-        if (remaining && Number(remaining.seat) === seat && Number(remaining.until) === until) {
-          later(3000);
+      var remaining = disconnected.until - Date.now();
+      if (remaining > 0) { later(remaining + 250); return; }
+      multiGraceExpiryInFlightKey = key;
+      callRpc('expire_grace', { p_room_id: room.id }).then(function () {
+        if (currentRoomId !== room.id || multiGraceExpiryKey !== key) return null;
+        // Realtime may already have refreshed the roster. A short retry also
+        // covers a server/client clock skew that made the authoritative call early.
+        multiGraceRetryKey = key;
+        multiGraceRetryAt = Date.now() + 3000;
+        multiGraceExpiryKey = '';
+        return refreshRoom().then(function (refreshed) {
+          if (!refreshed && currentRoomId === room.id && currentRoom && !multiGraceExpiryKey) {
+            multiGraceExpiryKey = key;
+            later(3000);
+          }
+        });
+      }).catch(function (error) {
+        if (currentRoomId !== room.id || multiGraceExpiryKey !== key) return;
+        if (/schema cache|Could not find the function|PGRST202/i.test(errorText(error))) {
+          clearMultiGraceExpiry();
           return;
         }
-        return refreshRoom();
-      }).catch(function (error) {
-        if (currentRoomId !== roomId || graceExpiryKey !== key) return;
-        if (/schema cache|Could not find the function|PGRST202/i.test(errorText(error))) return;
         later(3000);
+      }).finally(function () {
+        if (multiGraceExpiryInFlightKey === key) multiGraceExpiryInFlightKey = '';
       });
     }
-    later(Math.max(0, until - Date.now()));
+
+    var delay = Math.max(0, disconnected.until - Date.now() + 1200);
+    if (multiGraceRetryKey === key) delay = Math.max(delay, multiGraceRetryAt - Date.now());
+    later(delay);
   }
   function roomRecoveryToken(roomId, userId) {
     return String(roomId || '') + ':' + String(userId || '');
@@ -364,7 +410,7 @@
     roomRestoreUserId = '';
     roomRestoreRoomId = '';
     roomRefreshSequence++;
-    clearGraceExpiryTimer();
+    clearMultiGraceExpiry();
     resetRoomRecovery();
     clearRoomChannel();
     currentRoomId = '';
@@ -694,6 +740,7 @@
   }
   function renderRoom() {
     var room = currentRoom;
+    scheduleMultiSeatGraceExpiry(room);
     var card = $('online-room-card');
     card.classList.toggle('hidden', !room);
     if (!room) { $('online-chess-resume').classList.add('hidden'); renderMatch(); return; }
@@ -1180,7 +1227,7 @@
     var show = !!(room && (room.status === 'active' || room.status === 'completed') && record && record.state);
     panel.classList.toggle('hidden', !show);
     if (!show) {
-      clearGraceExpiryTimer();
+      clearMultiGraceExpiry();
       $('online-chess-play').classList.add('hidden');
       $('online-chess-resume').classList.add('hidden');
       panel.classList.remove('is-chess-match');
@@ -1191,8 +1238,10 @@
     }
     var state = record.state;
     var isChess = room.mode === 'ludo_chess';
-    if (isChess || room.status !== 'active') clearGraceExpiryTimer();
-    else scheduleGraceExpiry(room.id, state);
+    // Multi-seat scheduler is the sole grace-expiry timer: it reads each
+    // member's disconnected_at, so an earlier seat is never masked by a
+    // later state.grace entry, and it clears itself for chess/inactive/over.
+    scheduleMultiSeatGraceExpiry(room);
     if (isChess) {
       var nextChessVersion = Number(record.version);
       var nextDrawOffer = record.draw_offer || null;
@@ -1339,7 +1388,7 @@
     var requestSequence = ++roomRefreshSequence;
     return Promise.all([
       client.from('rooms').select(roomSelectColumns()).eq('id', requestedRoomId).maybeSingle(),
-      client.from('room_members').select('user_id,seat,role,ready').eq('room_id', requestedRoomId),
+      client.from('room_members').select('user_id,seat,role,ready,disconnected_at').eq('room_id', requestedRoomId),
       client.from('room_invites').select('invite_code').eq('room_id', requestedRoomId).limit(1).maybeSingle(),
       client.from('match_states').select('room_id,version,state,updated_at').eq('room_id', requestedRoomId).maybeSingle(),
       client.from('ludo_chess_matches').select('room_id,version,state,draw_offer,updated_at').eq('room_id', requestedRoomId).maybeSingle()
