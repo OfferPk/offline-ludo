@@ -1,7 +1,7 @@
-# Online Ludo — Rules for local modes (v1.2)
+# Crossfour: Offline Ludo — Rules (v1.4)
 
 The same rules are shown in the game (**Rules** on the home screen or in the match menu). The rules engine is
-`www/js/logic.js` and every rule below is covered by `test/logic.test.js`.
+`www/js/logic.js` and every rule below is covered by `test/logic.test.js`, `test/lucky.test.js` and `test/modes13.test.js`.
 
 These rules follow standard Ludo (Pachisi family): 4 tokens per player, 6 to leave base, a 52-square
 shared track, a private 5-square home column and an exact roll to finish. Crossfour then adds the
@@ -51,10 +51,45 @@ again (earlier chips of the same turn are kept). Each match gives **3 free undos
 undo is available only if **you** tap it and choose to watch an optional rewarded ad. Undo can be turned
 off in Settings. Undo is only offered for human rolls.
 
+## Tokens
+
+Tokens are tall classic **Ludo pawn pieces** (original Crossfour art): rounded head, vertical body, wider
+base, metallic outer rim, crystal/glass body, collar band, bevel and reflection, soft contact shadow, and
+an embossed raised number **1–4** on the body. Seat materials: Coral = ruby + rose-gold rim, Jade = emerald
++ silver/green rim, Saffron = gold crystal + golden rim, Cobalt = sapphire + silver/blue rim. A soft
+firefly-style (jugnu) glow pulses tastefully — cosmetic only. Silhouette idea only — original Crossfour art; no third-party game artwork.
+
+**Token Evolution** (Skins → Tokens): Lv1 Basic → Lv2 Polished → Lv3 Elite → Lv4 Mythic → Lv5 Legendary.
+Each level upgrades gloss, glow, hop particles, and (from Mythic) a small badge. Unlock the next level
+with soft currency (**coins**) or lifetime **match wins** (free path). Selection is stored in local save
+and applies to your human tokens in offline and online matches. No IAP required for the base path.
+
+## Decision countdown (offline)
+
+Offline vs AI and Pass & Play human seats get a **4-second** move countdown (4…3…2…1). If you do not
+act, Crossfour auto-plays the best move: prefer a capture with either stacked die, else open from the
+yard with a 6 when possible, else the hard AI heuristic. Online Classic keeps its own 45 s server clock.
+
+When you have stacked rolls (e.g. 6 and 4) and tap a token that can use more than one of them, a
+premium die-number picker appears on that token so you can choose which number to apply. Only legal
+options for that token are shown.
+
 ## Turn timer (optional)
 
 Off by default. When on, a human player has 20 seconds per decision (a ring drains round their avatar);
-when it runs out, a sensible move is played for them.
+when it runs out, a sensible move is played for them. The 4-second offline countdown above still applies.
+
+## Online Classic
+
+Online Classic uses the same canvas board as a local game. The text token list is not the board.
+
+The host's house rules (the Settings toggles: roll style, safe squares, capture to enter home, blocks, bonus on capture, bonus on reaching home, arrow tiles, no captures) are stored when the room is created. Everyone in that room plays those rules. They do not change mid-match.
+
+A token leaves base only on a 6, needs the exact roll to enter home, and captures on an unsafe square unless no-capture is locked on. Star style stacks 6s; three 6s forfeit the turn. A capture or a token reaching home can give an extra roll when those toggles are on.
+
+Each turn shows a 45 second timer. If it runs out, the turn passes. A dropped player has 20 seconds to rejoin the same seat. Nobody is replaced by the computer. If the seat is not back in time it is dropped, and the match is abandoned when fewer than two players remain.
+
+Rooms, quick match and invites stay. Mystery Tiles, Lucky Chaos and Ludo Chess rules are unchanged. Ludo Chess still has its own board.
 
 ## Mystery Tiles mode
 
@@ -139,9 +174,10 @@ actually happen at that moment.
   (15% per level) of a second spin where the better result is kept. It resets when one of your tokens is captured.
 - **Revenge Charge**: when one of your tokens is captured you get a Revenge Charge (shown under your name).
   Your next tile spin shows **two different results and you pick one**.
-- **Lucky Charge** (5 pips): +1 per tile spin, +1 more on a Danger tile, +1 at a ×3 streak and +1 when far
-  behind (tiles charge at most once per turn); +1 for every capture. At **5/5** tap **MEGA** next to your die
-  before a roll to spin the **Mega Wheel**. The meter then empties.
+- **Lucky Charge** (5 pips): +1 per tile spin, +1 more on a Danger tile or when far behind, and never more
+  than +2 from one spin (tiles charge at most once per turn); +1 for every capture. A ×3 streak no longer
+  adds charge (it already improves the wheel). At **5/5** tap **MEGA** next to your die before a roll to
+  spin the **Mega Wheel**. The meter then empties.
 
 | Mega Wheel | Effect |
 |---|---|
@@ -157,7 +193,7 @@ actually happen at that moment.
 A token that captures **2 rival tokens** becomes **King** (gold crown) for **3 of its owner's turns** or until
 it is captured or gets home. A King moves **+1 square** when that fits (and still lands exactly) and is
 **immune to Chaos effects** (Bomb, Swap, Zap, Freeze, Storm). It can still be captured by a normal landing:
-capturing a King fills the attacker's Lucky Charge to **5/5** (a Mega spin).
+capturing a King adds **+2** Lucky Charge on top of the normal capture (3 in total from empty), not an instant Mega.
 
 ### Stored powers
 
@@ -180,20 +216,45 @@ From `npm test` (1000 simulated games per setting, computer vs computer):
 
 | | Lucky Chaos | Star (classic mode) |
 |---|---|---|
-| 1 v 1 Hard beats Easy | 91.9% | 91.9% |
-| 1 v 1 Hard beats Normal | 67.5% | – |
-| 1 v 1 Normal beats Easy | 84.6% | – |
-| 4 players: one Hard vs three Easy wins (fair share 25%) | 77.0% | 78.5% |
-| 4 players: one Hard vs three Normal / one Normal vs three Easy | 42.8% / 64.6% | – |
-| Average 1 v 1 game | 148 rolls / 106 turns | 174 rolls / 137 turns |
-| Average 4-player game | 438 rolls / 306 turns | 557 rolls / 427 turns |
-| Leader at 50% progress still wins (1 v 1 / 4 players) | 71.4% / 55.2% | 65.7% / 58.1% |
+| 1 v 1 Hard beats Easy | 89.8% | 91.9% |
+| 1 v 1 Hard beats Normal | 70.9% | – |
+| 1 v 1 Normal beats Easy | 82.2% | – |
+| 4 players: one Hard vs three Easy wins (fair share 25%) | 77.7% | 78.5% |
+| 4 players: one Hard vs three Normal / one Normal vs three Easy | 42.9% / 65.1% | – |
+| Average 1 v 1 game | 152 rolls / 111 turns | 174 rolls / 137 turns |
+| Average 4-player game | 445 rolls / 313 turns | 557 rolls / 427 turns |
+| Leader at 50% progress still wins (1 v 1 / 4 players) | 67.0% / 56.7% | 65.7% / 58.1% |
 
-About 9.5 Mega spins and 2.4 Kings per 1 v 1 game (27 and 10 in 4-player games). Every simulated game
+About 7.0 Mega spins and 1.9 Kings per 1 v 1 game (22.5 and 9.6 in 4-player games), after capping one tile at +2 charge and making a King capture +2 rather than a full meter. Every simulated game
 (1000 each with 2, 3 and 4 players, all levels and house-rule sets) finished with a winner.
 
 There is **no entry fee, stake or bet** in Lucky Chaos Ludo (or anywhere in the game). The wheels only
 change the board; they never award or cost coins. Finishing a match awards cosmetic coins and XP only.
+
+## Quick, Team, Arrow and Friendly (new in v1.3)
+
+Classic, Mystery Tiles and Lucky Chaos Ludo are unchanged. These modes use the same board and the same core rules
+(6 to leave base, exact roll to reach home, safe squares unless you turn them off).
+
+**Quick Ludo.** Two tokens per player instead of four, on the same 52-square track. 1 v 1 or more, vs computer or
+pass & play. In 300 simulated 1 v 1 games the average was about 86 rolls (a 4-token 1 v 1 is about 170).
+
+**Team Ludo (2v2).** All four corners play. Partners sit opposite: Coral with Saffron (team A), Jade with Cobalt
+(team B). A team wins when **both** partners have every token home, and both partners share that win. You cannot
+capture your partner, and a partner's block does not stop you. Pass & play, or you with a computer partner against
+two computers, or four computers. An opponent who finishes their own tokens first does not win the match.
+
+**Arrow Ludo.** Each player starts with **one token already on their start square**, so they can move on any roll without waiting for a 6 for that starter token (other tokens still need a 6 to leave base). Amber one-way arrows on board number 4 of each side (absolute squares 4, 17, 30 and 43 — one per side, symmetric). The **3 squares right after each arrow** (absolute 5–7, 18–20, 31–33 and 44–46) are painted **permanent red** as a danger zone: they are the squares an arrow jump passes through, so a rival token parked there can be captured by a jump. The colour is only a marker; it does not change any rule.
+
+When a token’s move **ends exactly on** an arrow, it immediately **jumps exactly 4 squares forward** along the track and **stops** on that destination. Opponent tokens on the squares of that jump — and on the stop, if it is not a safe square — are **captured**. **Passing over** an arrow mid-move (for example rolling 5 or 6 when the arrow is only 4 ahead) is normal Ludo movement: no jump. The jump does **not** chain. If the jump cannot complete (would overshoot home, or a block is in the way), the token stays on the arrow. Safe squares (starts and stars) still protect as usual. The home column has no arrows. The same arrows are a house rule ("Arrow tiles") and use this jump when turned on for other modes.
+
+**Friendly.** Captures are off: landing on a rival does nothing. It is a pure race home. The same switch is the
+house rule "No captures". The app stays **13+** even in this mode.
+
+Two extra board themes, **Midnight** (dark) and **Classic Wood**, are free. Coins stay cosmetic: there is no
+coin shop for these themes and no purchases. The win screen shows how many token moves were played and how long
+the match took. The selected token is highlighted, and the squares of the last move stay lit until the next move.
+Haptics on the dice landing and on a capture follow the Haptics setting, which is on by default.
 
 ## Computer players
 
