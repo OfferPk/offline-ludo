@@ -1909,16 +1909,6 @@
       $('online-chess-screen-title').focus({ preventScroll: true });
     });
     $('online-classic-resume').addEventListener('click', resumeClassicBoard);
-    $('online-leave-room').addEventListener('click', function () {
-      if (!currentRoomId) return;
-      callRpc('leave_room', { p_room_id: currentRoomId })
-        .then(function () {
-          clearRoomSelection(true);
-          announce('You left the room.');
-          return refreshHistory();
-        })
-        .catch(function (error) { announce('Could not leave room: ' + errorText(error), true); });
-    });
     $('online-leave-room').addEventListener('click', requestLeaveRoom);
     function refreshAfterReconnect() {
       if (!currentUser || !client || screen.classList.contains('hidden')) return;
