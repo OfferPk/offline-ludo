@@ -35,6 +35,10 @@
   var recoveryMode = false;
   var roomChannel = null;
   var botSeatChannel = null;
+  var roomChatChannel = null;
+  var roomChatPending = [];
+  var roomChatSeen = Object.create(null);
+  var roomChatSending = false;
   var guestChessBusy = false;
   var roomChannelStatus = 'idle';
   var roomDisconnectKey = '';
@@ -83,6 +87,7 @@
   var pendingInvite = new URLSearchParams(window.location.search).get('room') || sessionStorage.getItem('crossfour.online.pending-invite') || '';
   var handlingPendingInvite = false;
   var pendingInviteAttemptUserId = '';
+  var onlineChatChoices = ['Good luck!', 'Nice move!', 'Oops!', 'So close!', 'Well played!', "Let's go!", 'Not again…', 'Your turn!', ':smile', ':laugh', ':wow', ':sad', ':angry', ':cool', ':think', ':love'];
   if (pendingInvite) sessionStorage.setItem('crossfour.online.pending-invite', pendingInvite);
   try { pendingMatchAction = JSON.parse(sessionStorage.getItem('crossfour.online.pending-match-action') || 'null'); } catch (_) { pendingMatchAction = null; }
 
@@ -100,6 +105,11 @@
   }
   function emailPasswordEnabled() { return config.emailPasswordEnabled === true; }
   function anonymousChessEnabled() { return config.anonymousChessEnabled === true; }
+  function onlineQuickChatEnabled() { return config.onlineQuickChatEnabled === true; }
+  function quickChatUnavailable(error) {
+    return /PGRST202|PGRST205|42P01|42883|schema cache|Could not find the (?:function|table)/i
+      .test(String(error && error.code || '') + ' ' + errorText(error));
+  }
   function isAnonymousUser(user) { return !!((user || currentUser) && (user || currentUser).is_anonymous === true); }
   function guestChessUnavailable(error) {
     return /PGRST202|PGRST205|42P01|42883|schema cache|Could not find the (?:function|table)|anonymous.*(?:disabled|not enabled)|signups? not allowed/i
@@ -507,6 +517,13 @@
     var botChannel = botSeatChannel;
     botSeatChannel = null;
     removeRealtimeChannel(botChannel);
+    var chatChannel = roomChatChannel;
+    roomChatChannel = null;
+    removeRealtimeChannel(chatChannel);
+  }
+  function resetRoomChatState() {
+    roomChatPending = [];
+    roomChatSeen = Object.create(null);
   }
   function clearAccountChannels() {
     clearRoomChannel();
@@ -568,6 +585,7 @@
     clearMultiGraceExpiry();
     resetRoomRecovery();
     clearRoomChannel();
+    resetRoomChatState();
     currentRoomId = '';
     currentRoom = null;
     pendingMatchAction = null;
@@ -590,6 +608,66 @@
     if (window.__cf && window.__cf.clearOnline) window.__cf.clearOnline();
     renderRoom();
   }
+  function showRoomChatRow(row) {
+    if (!row || row.room_id !== currentRoomId || !currentRoom || currentRoom.id !== currentRoomId || !currentUser) return false;
+    if (onlineChatChoices.indexOf(row.message) < 0) return false;
+    var messageId = row.id == null ? '' : String(row.id);
+    if (messageId && roomChatSeen[messageId]) return false;
+    var member = (currentRoom.roster || []).find(function (candidate) { return candidate.user_id === row.user_id; });
+    if (!member || !window.__cf || typeof window.__cf.showOnlineChatMessage !== 'function') return false;
+    if (!window.__cf.showOnlineChatMessage(Number(member.seat), row.message)) return false;
+    if (messageId) roomChatSeen[messageId] = true;
+    return true;
+  }
+  function receiveRoomChat(change) {
+    var row = change && change.new;
+    if (!row || row.room_id !== currentRoomId) return;
+    if (!currentRoom || currentRoom.id !== row.room_id || !window.__cf || !window.__cf.game || !window.__cf.game.online) {
+      if (roomChatPending.length >= 32) roomChatPending.shift();
+      roomChatPending.push(row);
+      return;
+    }
+    showRoomChatRow(row);
+  }
+  function flushRoomChatPending() {
+    var pending = roomChatPending;
+    roomChatPending = [];
+    pending.forEach(showRoomChatRow);
+  }
+  function sendOnlineRoomChat(message) {
+    if (onlineChatChoices.indexOf(message) < 0) {
+      announce('Choose one of the available Quick Chat messages.', true);
+      return Promise.resolve(false);
+    }
+    if (!onlineQuickChatEnabled()) {
+      announce('Online Quick Chat is not enabled in this build yet.', true);
+      return Promise.resolve(false);
+    }
+    if (!client || !currentUser || isAnonymousUser() || !currentRoom || currentRoom.mode !== 'classic' || currentRoom.status !== 'active' || roomConnectionState !== 'connected') {
+      announce('Quick Chat is available in a connected Online Classic match.', true);
+      return Promise.resolve(false);
+    }
+    if (roomChatSending) return Promise.resolve(false);
+    var roomId = currentRoomId;
+    var userId = currentUser.id;
+    roomChatSending = true;
+    return client.rpc('send_room_chat', { p_room_id: roomId, p_message: message }).then(function (result) {
+      if (result.error) throw result.error;
+      var row = rpcObject(result.data);
+      if (currentRoomId !== roomId || !currentUser || currentUser.id !== userId) return false;
+      if (row.room_id !== roomId || row.user_id !== userId || row.message !== message) throw new Error('The Quick Chat response was invalid.');
+      showRoomChatRow(row);
+      return true;
+    }).catch(function (error) {
+      if (currentRoomId === roomId && currentUser && currentUser.id === userId) {
+        if (quickChatUnavailable(error)) announce('Online Quick Chat is not available yet. The match continues without it.', true);
+        else if (/wait|cooldown/i.test(errorText(error))) announce('Please wait a moment before sending another Quick Chat message.', true);
+        else announce('Quick Chat could not be delivered. Check your room connection and try again.', true);
+      }
+      return false;
+    }).finally(function () { roomChatSending = false; });
+  }
+  if (window.__cf && typeof window.__cf.setOnlineChatSender === 'function') window.__cf.setOnlineChatSender(sendOnlineRoomChat);
   function invokeRpc(name, args) {
     if (!client) return Promise.reject(new Error('Online services are not configured yet.'));
     return client.rpc(name, args).then(function (result) {
@@ -2095,12 +2173,14 @@
           if (wasReconnecting) announce('Room reconnected. Latest server state restored.');
         }
         renderRoom();
+        flushRoomChatPending();
         return refreshHistory().then(function () { return currentRoom; });
       });
     }).catch(function (error) {
       if (requestSequence !== roomRefreshSequence || currentRoomId !== requestedRoomId || !currentUser || currentUser.id !== userId) return null;
       if (error && error.code === 'ROOM_UNAVAILABLE') {
         clearRoomChannel();
+        resetRoomChatState();
         currentRoomId = '';
         currentRoom = null;
         pendingMatchAction = null;
@@ -2140,6 +2220,17 @@
       // Errors are ignored on purpose: takeover/move still refresh through
       // the room_members and ludo_chess_matches subscriptions above.
       botChannel.subscribe(function () {});
+    }
+    if (onlineQuickChatEnabled() && !isAnonymousUser()) {
+      // Quick Chat rides its own channel on purpose: if the chat table or
+      // publication is not live yet, its CHANNEL_ERROR must never pause the
+      // match through the room channel's reconnecting state.
+      var chatChannel = client.channel('crossfour-room-chat-' + roomId)
+        .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'room_chat_messages', filter: 'room_id=eq.' + roomId }, receiveRoomChat);
+      chatChannel.roomId = roomId;
+      chatChannel.userId = userId;
+      roomChatChannel = chatChannel;
+      chatChannel.subscribe(function () {});
     }
     roomChannelStatus = 'joining';
     channel.subscribe(function (state) {
@@ -2251,6 +2342,7 @@
     if (!result.room_id) throw new Error('The server did not return a room ID.');
     if (currentRoomId !== result.room_id) {
       roomRestoreSequence++;
+      resetRoomChatState();
       roomRestorePromise = null;
       roomRestoreUserId = '';
       roomRestoreRoomId = '';

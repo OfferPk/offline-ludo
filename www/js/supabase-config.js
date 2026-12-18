@@ -3,5 +3,6 @@ window.CROSSFOUR_SUPABASE_CONFIG = Object.freeze({
   url: 'https://exggyvbsqhoasrqgzerf.supabase.co',
   publishableKey: "sb_publishable_dbs4E8kHepkfwkkorCwTuA_qa1RR1UL",
   emailPasswordEnabled: true,
-  anonymousChessEnabled: false
+  anonymousChessEnabled: false,
+  onlineQuickChatEnabled: false
 });
