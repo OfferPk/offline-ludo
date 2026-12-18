@@ -2,7 +2,20 @@
    Original Crossfour art. WebView-safe: no CSS filter / 3D on the interactive token buttons — depth comes from SVG gradients.
    Seat colour always lives on the base band (.sk-band), so every skin stays readable in play. */
 .pc { width: calc(var(--cell) * .6); height: calc(var(--cell) * .98); margin: calc(var(--cell) * -.78) 0 0 calc(var(--cell) * -.3); }
-.pc, .pc *, .pc[data-evo] .gem-token, .pc.can .gem-token, .pc.sel .gem-token, .pc.done .gem-token, .pc.is-frozen .gem-token { filter: none !important; }
+/* CSS P1: the WebView compositing guard belongs on the interactive button only.
+   The old blanket rule (.pc, .pc *, ...) also killed every state cue painted on
+   the SVG children — frozen grayscale, can/sel glow, evo glow, jugnu blur and
+   the crown shadow in style.css. Scoping it to .pc keeps the button safe while
+   those cues work again; ring/outline/box-shadow cues stay as the non-filter
+   fallback, and lowfx below still strips child filters on low-end devices. */
+.pc { filter: none !important; }
+/* CSS P1: a movable token is only ~12x20px on a 320px phone, far under the
+   44px touch target. The invisible .pc-hit span (added in tokenFace) grows the
+   tap area to at least 44x44px without changing the pawn's visual size.
+   Overlapping hit areas are safe: board pointerdown picks the nearest movable
+   token by coordinates, and the die picker (z-index 28) sits above tokens. */
+.pc .pc-hit { display: none; }
+.pc.can .pc-hit { display: block; position: absolute; left: 50%; top: 50%; width: max(100%, 44px); height: max(100%, 44px); transform: translate(-50%, -50%); border-radius: 50%; }
 /* calmer light: soft internal core + faint aura instead of a big halo */
 .pc .jugnu { opacity: calc(.12 * var(--evo-glow, 1)); width: 112%; height: 92%; animation-name: jugnu-soft; }
 @keyframes jugnu-soft { 0%, 100% { opacity: calc(.08 * var(--evo-glow, 1)); } 50% { opacity: calc(.16 * var(--evo-glow, 1)); } }
@@ -257,6 +270,10 @@ body.light .m-stars i { color: rgba(0,0,0,.32); }
    functional move cue, not decoration, so it keeps breathing even on low-end devices. */
 body.lowfx .pc .sk-flame, body.lowfx .pc .sk-flame-core, body.lowfx .pc .sk-stars, body.lowfx .pc .sk-prism,
 body.lowfx .pc .sk-circuit, body.lowfx .pc .sk-sweep, body.lowfx .pc .jugnu, body.lowfx .pc .gem-core { animation: none !important; }
+/* Low-end mode also drops the restored child filters (CSS P1): state stays
+   readable via rings, the frozen dashed outline + frost wash, and badges. */
+body.lowfx .pc .gem-token, body.lowfx .pc .jugnu, body.lowfx .pc .gem-core,
+body.lowfx .pc .gem-glint, body.lowfx .pc .gem-num-disc, body.lowfx .pc .crown { filter: none !important; }
 body.lowfx .pc .sk-sweep { opacity: 0; }
 /* Small phones: the vault row (preview + info + nowrap stats + button) was cramped at 320/360px. */
 @media (max-width: 380px) {

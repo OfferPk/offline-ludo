@@ -2006,6 +2006,108 @@ body.light .local-room-warning { color: #805200; }
 body.light .local-peer-status[data-state="connected"], body.light .local-peer-status[data-state="complete"] { color: #0d7a56; }
 body.light .local-peer-status[data-state="error"], body.light .local-peer-status[data-state="warning"] { color: #805200; }
 body.light .local-room-panel textarea:focus-visible { border-color: #1d5f96; outline-color: #1d5f96; }
+/* CSS P1: Community screen on light skins. The screen background already turned
+   light, but nearly every text colour stayed at its dark-theme value (near-white
+   names/scores on a pale background). This is the complete body.light override:
+   ink #22303f for names/headings, muted #46586a for secondary text, deep blue
+   #175d8f for accents — all >= 4.5:1 on the light screen and its white cards.
+   Dark-theme rules above are untouched. */
+body.light .community-topbar { border-bottom-color: rgba(36,60,88,.14); }
+body.light .community-brand > span { color: #175d8f; }
+body.light .community-demo-chip, body.light .community-week-chip { color: #175d8f; border-color: rgba(23,93,143,.30); background: rgba(53,153,220,.12); }
+body.light .community-eyebrow { color: #46586a; }
+body.light .community-intro p:last-child { color: #46586a; }
+body.light .community-intro-gem { color: #175d8f; background: linear-gradient(145deg, rgba(84,180,255,.28), rgba(117,93,221,.16)); box-shadow: inset 0 1px 0 rgba(255,255,255,.85), 0 2px 8px rgba(36,80,130,.16); }
+body.light .community-tabs { border-color: rgba(36,60,88,.16); background: rgba(255,255,255,.62); backdrop-filter: none; }
+body.light .community-tab { color: #46586a; }
+body.light .community-tab.is-active { color: #22303f; background: linear-gradient(110deg, rgba(82,158,219,.30), rgba(145,107,222,.24)); box-shadow: inset 0 1px 0 rgba(255,255,255,.7), 0 2px 8px rgba(36,80,130,.16); }
+body.light .community-eligibility { border-color: rgba(23,93,143,.28); background: linear-gradient(110deg, rgba(63,132,187,.16), rgba(117,92,185,.12)), rgba(255,255,255,.78); backdrop-filter: none; }
+body.light .eligibility-copy strong { color: #22303f; }
+body.light .eligibility-copy strong b { color: #175d8f; }
+body.light .eligibility-copy small { color: #46586a; }
+body.light .community-section-head p, body.light .referral-heading p { color: #46586a; }
+body.light .community-week-fixture { border-color: rgba(36,60,88,.16); background: rgba(255,255,255,.58); }
+body.light .community-week-fixture summary { color: #175d8f; }
+body.light .community-week-fixture label { color: #46586a; }
+body.light .community-week-fixture select { border-color: rgba(36,60,88,.28); color: #22303f; background: #fff; }
+body.light .leader-row { border-color: rgba(36,60,88,.15); background: linear-gradient(110deg, rgba(255,255,255,.88), rgba(255,255,255,.62)); box-shadow: inset 0 1px 0 rgba(255,255,255,.9), 0 1px 4px rgba(36,60,88,.08); }
+body.light .leader-row:hover { border-color: rgba(23,93,143,.42); }
+body.light .leader-podium { border-color: rgba(36,60,88,.22); background: linear-gradient(112deg, rgba(255,255,255,.96), rgba(255,255,255,.68)); }
+body.light .leader-podium.podium-1 { border-color: rgba(160,110,10,.45); background: linear-gradient(112deg, rgba(248,197,79,.28), rgba(255,255,255,.72) 70%); }
+body.light .leader-podium.podium-2 { border-color: rgba(90,115,140,.40); background: linear-gradient(112deg, rgba(160,185,210,.30), rgba(255,255,255,.72) 70%); }
+body.light .leader-podium.podium-3 { border-color: rgba(170,100,60,.42); background: linear-gradient(112deg, rgba(220,159,124,.30), rgba(255,255,255,.72) 70%); }
+body.light .leader-rank-podium { color: #7d5603; }
+body.light .crown-gold { color: #7d5603; }
+body.light .crown-silver { color: #4e6274; }
+body.light .crown-rose { color: #9c4f24; }
+body.light .leader-rank-podium b { text-shadow: 0 1px 2px rgba(255,255,255,.8); }
+body.light .leader-rank-number { color: #46586a; background: rgba(36,60,88,.09); }
+body.light .leader-player > b { color: #22303f; }
+body.light .leader-player small { color: #46586a; }
+body.light .leader-you-tag { color: #175d8f; background: rgba(53,153,220,.18); }
+body.light .leader-score { color: #22303f; }
+body.light .leader-gem { color: #175d8f; }
+body.light .leader-score small { color: #46586a; }
+body.light .leader-podium .leader-score b { color: #7d5603; }
+body.light .leader-podium.podium-2 .leader-score b { color: #3d5468; }
+body.light .leader-podium.podium-3 .leader-score b { color: #8a4416; }
+body.light .leader-you { border-color: rgba(23,93,143,.52); background: linear-gradient(110deg, rgba(65,145,199,.22), rgba(126,98,197,.14)), rgba(255,255,255,.8); box-shadow: inset 3px 0 0 #175d8f, inset 0 1px 0 rgba(255,255,255,.8); }
+body.light .leader-you .leader-rank-number { color: #175d8f; background: rgba(53,153,220,.20); }
+body.light .community-footnote { color: #46586a; }
+body.light .community-score-note { border-inline-start-color: rgba(23,93,143,.55); color: #46586a; background: rgba(255,255,255,.58); }
+body.light .community-footer-label { color: #46586a; }
+body.light .community-footer-rank > div { color: #22303f; }
+body.light .community-footer-rank b { color: #175d8f; }
+body.light .community-footer-rank small, body.light .community-footer-timer small { color: #46586a; }
+body.light .community-footer-rank > small { color: #46586a; }
+body.light .community-footer-divider { background: rgba(36,60,88,.20); }
+body.light .community-footer-timer time { color: #7d5603; }
+body.light .referral-heading-gem { border-color: rgba(23,93,143,.30); color: #175d8f; background: linear-gradient(145deg, rgba(69,155,207,.22), rgba(135,95,210,.18)); box-shadow: inset 0 1px 0 rgba(255,255,255,.8); }
+body.light .referral-progress-card, body.light .referral-review-card, body.light .referral-privacy-note { border-color: rgba(36,60,88,.16); background: linear-gradient(120deg, rgba(255,255,255,.88), rgba(255,255,255,.64)); backdrop-filter: none; }
+body.light .referral-progress-card { border-color: rgba(23,93,143,.30); background: linear-gradient(130deg, rgba(71,149,196,.18), rgba(121,92,192,.14) 55%, rgba(255,255,255,.72)); }
+body.light .referral-progress-head h3 { color: #22303f; }
+body.light .referral-progress-head h3 small { color: #46586a; }
+body.light .referral-goal-label { border-color: rgba(23,93,143,.32); color: #175d8f; background: rgba(53,153,220,.14); }
+body.light .referral-progress-track { border-color: rgba(36,60,88,.18); background: rgba(36,60,88,.14); }
+body.light .referral-crystal-slot { border-color: rgba(36,60,88,.18); color: #5a6d7f; background: rgba(255,255,255,.55); }
+body.light .referral-crystal-slot.is-filled { color: #175d8f; border-color: rgba(23,93,143,.55); background: linear-gradient(145deg, rgba(84,178,226,.36), rgba(120,102,214,.26)); box-shadow: inset 0 1px 0 rgba(255,255,255,.8), 0 2px 8px rgba(36,80,130,.16); }
+body.light .referral-demo-row > span { color: #46586a; }
+body.light .referral-preview-toggle { border-color: rgba(23,93,143,.38); color: #175d8f; background: rgba(53,153,220,.14); }
+body.light .referral-preview-toggle:hover { border-color: rgba(23,93,143,.60); background: rgba(53,153,220,.22); }
+body.light .referral-review-card { border-color: rgba(160,110,10,.42); background: linear-gradient(120deg, rgba(205,154,77,.20), rgba(255,255,255,.72)); }
+body.light .review-status-gem { border-color: rgba(160,110,10,.40); color: #7d5603; background: rgba(211,159,79,.22); }
+body.light .review-status-copy b { color: #6e4c04; }
+body.light .review-status-copy small { color: #6b5a33; }
+body.light .review-chevron { color: #7d5603; }
+body.light .referral-review-details p { color: #57492a; }
+body.light .review-timeline { color: #6e4c04; }
+body.light .referral-privacy-note > span { color: #175d8f; }
+body.light .referral-privacy-note p { color: #46586a; }
+body.light .referral-privacy-note b { color: #22303f; }
+body.light .referral-stage-fixtures { border-top-color: rgba(36,60,88,.16); }
+body.light .referral-stage-title b { color: #22303f; }
+body.light .referral-stage-title small { color: #46586a; }
+body.light .referral-stage-list li { border-color: rgba(36,60,88,.14); background: rgba(255,255,255,.58); }
+body.light .referral-stage-list b { color: #22303f; }
+body.light .referral-stage-list span { color: #46586a; }
+body.light .referral-stage-flow { color: #46586a; }
+body.light .referral-more-states { border-top-color: rgba(36,60,88,.16); }
+body.light .referral-more-states summary { color: #175d8f; }
+body.light .referral-more-states label { color: #46586a; }
+body.light .referral-more-states select { border-color: rgba(36,60,88,.28); color: #22303f; background: #fff; }
+body.light .referral-more-states select option { color: #22303f; background: #fff; }
+body.light .claim-crystal-reward { border-color: rgba(160,110,10,.38); color: #7d5603; background: linear-gradient(100deg, rgba(66,144,193,.16), rgba(159,115,215,.14)), rgba(255,255,255,.66); }
+body.light .claim-crystal-reward small { color: #46586a; }
+body.light .community-phone-label { color: #22303f; }
+body.light .community-phone-label small { color: #46586a; }
+body.light .community-phone-input { border-color: rgba(36,60,88,.30); color: #22303f; background: #fff; }
+body.light .community-phone-input::placeholder { color: #5a6d7f; }
+body.light .community-phone-input:focus { border-color: rgba(23,93,143,.70); box-shadow: 0 0 0 3px rgba(53,153,220,.22); }
+body.light .community-claim-note { color: #46586a; }
+body.light .community-claim-status { border-color: rgba(15,107,74,.38); color: #0f6b4a; background: rgba(55,152,116,.14); }
+body.light .referral-state-message { border-color: rgba(36,60,88,.20); color: #33465a; background: rgba(255,255,255,.62); }
+body.light .referral-retry { border-color: rgba(23,93,143,.38); color: #175d8f; background: rgba(53,153,220,.14); }
+body.light .community-screen button:focus-visible, body.light .community-screen select:focus-visible, body.light .referral-more-states summary:focus-visible, body.light .community-phone-input:focus-visible { outline-color: #1d5f96; }
 /* END v1.6.4 light theme contrast block */
 
 /* Local-only peer room */
