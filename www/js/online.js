@@ -536,6 +536,28 @@
     }
     var historyStatus = $('online-history-more-status');
     if (historyStatus) { historyStatus.textContent = ''; historyStatus.classList.add('hidden'); }
+    clearHistoryFeedback();
+  }
+  function setHistoryFeedback(message, retryDisabled) {
+    var feedback = $('online-history-feedback');
+    var feedbackMessage = $('online-history-feedback-message');
+    var retryButton = $('online-history-retry');
+    if (!feedback || !feedbackMessage || !retryButton) return;
+    feedbackMessage.textContent = message;
+    retryButton.disabled = !!retryDisabled;
+    feedback.classList.remove('hidden');
+  }
+  function clearHistoryFeedback() {
+    var feedback = $('online-history-feedback');
+    var feedbackMessage = $('online-history-feedback-message');
+    var retryButton = $('online-history-retry');
+    if (feedbackMessage) feedbackMessage.textContent = '';
+    if (retryButton) retryButton.disabled = false;
+    if (feedback) feedback.classList.add('hidden');
+  }
+  function historyFeedbackVisible() {
+    var feedback = $('online-history-feedback');
+    return !!(feedback && !feedback.classList.contains('hidden'));
   }
   function clearRoomSelection(clearStoredState) {
     roomRestoreSequence++;
@@ -924,12 +946,19 @@
       status.classList.toggle('hidden', historyRows.length === 0);
     }
   }
-  function refreshHistory() {
+  function refreshHistory(isManualRetry) {
     if (!client || !currentUser || isAnonymousUser()) return Promise.resolve();
-    if (historyLoadingMore) { historyRefreshPending = true; return Promise.resolve(); }
+    if (historyLoadingMore) {
+      historyRefreshPending = true;
+      if (isManualRetry === true) setHistoryFeedback('Refreshing match history…', true);
+      return Promise.resolve();
+    }
     var requestedUserId = currentUser.id;
     var requestedSequence = ++historyRequestSequence;
     var requestedCount = Math.max(HISTORY_PAGE_SIZE, historyRows.length);
+    if (isManualRetry === true || historyFeedbackVisible()) {
+      setHistoryFeedback('Refreshing match history…', true);
+    }
     return client.from('match_history')
       .select('id,room_id,mode,status,winner_id,started_at,finished_at')
       .order('started_at', { ascending: false })
@@ -941,9 +970,12 @@
         historyRows = data.slice(0, requestedCount);
         historyHasMore = data.length > requestedCount;
         renderHistoryRows();
+        clearHistoryFeedback();
+        if (isManualRetry === true) announce('Match history refreshed.');
         return rememberHistoryOpponents(historyRows, requestedUserId);
       }).catch(function () {
         if (requestedSequence !== historyRequestSequence || !currentUser || currentUser.id !== requestedUserId) return;
+        setHistoryFeedback('Match history could not be refreshed.', false);
         announce('Match history could not be refreshed. Try again when your connection is stable.', true);
       });
   }
@@ -972,9 +1004,11 @@
         });
         historyHasMore = page.length > HISTORY_PAGE_SIZE;
         renderHistoryRows();
+        clearHistoryFeedback();
         return rememberHistoryOpponents(page.slice(0, HISTORY_PAGE_SIZE), requestedUserId);
       }).catch(function () {
         if (requestedSequence !== historyRequestSequence || !currentUser || currentUser.id !== requestedUserId) return;
+        setHistoryFeedback('Older match history could not be loaded.', false);
         announce('Older match history could not be loaded. Try again when your connection is stable.', true);
       }).finally(function () {
         if (requestedSequence !== historyRequestSequence || !currentUser || currentUser.id !== requestedUserId) return;
@@ -982,7 +1016,7 @@
         renderHistoryRows();
         if (historyRefreshPending) {
           historyRefreshPending = false;
-          refreshHistory();
+          refreshHistory(historyFeedbackVisible());
         }
       });
   }
@@ -2574,6 +2608,7 @@
     }, true);
     $('online-back').addEventListener('click', closeOnline);
     $('online-history-load-more').addEventListener('click', loadMoreHistory);
+    $('online-history-retry').addEventListener('click', function () { refreshHistory(true); });
     $('online-auth-form').addEventListener('submit', function (event) {
       event.preventDefault();
       signInWithPassword();
