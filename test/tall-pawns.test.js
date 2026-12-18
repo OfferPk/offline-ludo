@@ -19,9 +19,9 @@ const ok = (c, m) => { assert.ok(c, m); checks++; console.log('  ok -', m); };
 
 console.log('tall-pawns.test.js');
 
-ok(pkg.version === '1.9.5', 'package version 1.9.5');
-ok(/versionCode 42/.test(gradle) && /versionName "1\.9\.5"/.test(gradle), 'gradle versionCode 42 / 1.9.5');
-ok(/Crossfour v1\.9\.5/.test(html) && /css\/style\.css\?v=1\.9\.5/.test(html), 'footer + asset cache-bust 1.9.5');
+ok(pkg.version === '1.9.6', 'package version 1.9.6');
+ok(/versionCode 43/.test(gradle) && /versionName "1\.9\.6"/.test(gradle), 'gradle versionCode 43 / 1.9.6');
+ok(/Crossfour v1\.9\.6/.test(html) && /css\/style\.css\?v=1\.9\.6/.test(html), 'footer + asset cache-bust 1.9.6');
 
 ok(/Tall classic Ludo pawn/.test(game), 'tall pawn comment in game.js');
 ok(/Tall classic Ludo pawn tokens/.test(css), 'tall pawn CSS banner');

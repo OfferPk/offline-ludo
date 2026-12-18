@@ -93,7 +93,7 @@ function startLocalServer() {
         'js/online.js', 'js/storage-protection.js'
       ];
       const assets = await Promise.all(paths.map(async asset => [asset,
-        !!await cache.match(new URL(asset + '?v=1.9.5', location.href).href, { ignoreSearch: true })]));
+        !!await cache.match(new URL(asset + '?v=1.9.6', location.href).href, { ignoreSearch: true })]));
       return { name, assets };
     });
     assert.equal(cacheState.name, 'crossfour-shell-v1', 'the offline shell cache is installed');

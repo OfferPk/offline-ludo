@@ -33,7 +33,7 @@ for (const id of ['guest-chess-screen', 'guest-chess-board', 'guest-chess-online
   ok((html.match(new RegExp('id="' + id + '"', 'g')) || []).length === 1, 'exactly one #' + id);
 }
 ok(html.includes('cannot replace the computer in this game'), 'UI does not promise live human takeover');
-ok(html.includes('js/guest-chess.js?v=1.9.5'), 'guest script is loaded with the current cache-bust');
+ok(html.includes('js/guest-chess.js?v=1.9.6'), 'guest script is loaded with the current cache-bust');
 ok(html.indexOf('js/ludo-chess-discovery.js') < html.indexOf('js/guest-chess.js'), 'guest script loads after the discovery card script');
 
 // Local isolation: no Supabase, storage, network or currency surface in code
