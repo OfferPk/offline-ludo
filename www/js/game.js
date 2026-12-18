@@ -918,7 +918,7 @@
         /* Silhouette paths (viewBox 0 0 24 36): outer rim + inset crystal body. */
         var pawnOuter = 'M12 1.15C8.05 1.15 4.9 4.15 4.9 7.75c0 2.45 1.35 4.55 3.4 5.7C6.95 14.2 6.2 15.45 6.2 17v4.55c0 1.35-1.35 2.35-2.9 3.4C1.4 26.35.4 28 .6 30.15.85 32.55 4.2 33.9 12 33.9s11.15-1.35 11.4-3.75c.2-2.15-.8-3.8-2.7-5.05-1.55-1.05-2.9-2.05-2.9-3.4V17c0-1.55-.75-2.8-2.1-3.55 2.05-1.15 3.4-3.25 3.4-5.7C19.1 4.15 15.95 1.15 12 1.15Z';
         var pawnBody = 'M12 2.45C8.85 2.45 6.3 4.85 6.3 7.75c0 2.1 1.15 3.9 2.95 4.9-.95.55-1.55 1.55-1.55 2.75v4.35c0 1.05-.95 1.9-2.25 2.8-1.55 1.05-2.35 2.25-2.2 3.85.2 1.85 2.85 2.95 9.75 2.95s9.55-1.1 9.75-2.95c.15-1.6-.65-2.8-2.2-3.85-1.3-.9-2.25-1.75-2.25-2.8V15.4c0-1.2-.6-2.2-1.55-2.75 1.8-1 2.95-2.8 2.95-4.9C17.7 4.85 15.15 2.45 12 2.45Z';
-        el.innerHTML = '<i class="jugnu" aria-hidden="true"></i>' + badgeHtml + '<svg class="gem-token" viewBox="0 0 24 36" aria-hidden="true" focusable="false">' +
+        el.innerHTML = '<span class="pc-hit" aria-hidden="true"></span><i class="jugnu" aria-hidden="true"></i>' + badgeHtml + '<svg class="gem-token" viewBox="0 0 24 36" aria-hidden="true" focusable="false">' +
           '<defs>' +
           '<linearGradient id="gem-metal-' + gid + '" x1="0" y1="0" x2="1" y2="1">' +
             '<stop offset="0" stop-color="var(--pcrim0)"/><stop offset=".42" stop-color="var(--pcrim1)"/><stop offset="1" stop-color="var(--pcrim2)"/></linearGradient>' +
