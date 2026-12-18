@@ -32,6 +32,8 @@
   var capacityBeforeChess = '2';
   var recoveryMode = false;
   var roomChannel = null;
+  var botSeatChannel = null;
+  var guestChessBusy = false;
   var roomChannelStatus = 'idle';
   var roomDisconnectKey = '';
   var roomDisconnectPromise = null;
@@ -94,6 +96,24 @@
       config.publishableKey.indexOf('YOUR_') !== 0;
   }
   function emailPasswordEnabled() { return config.emailPasswordEnabled === true; }
+  function anonymousChessEnabled() { return config.anonymousChessEnabled === true; }
+  function isAnonymousUser(user) { return !!((user || currentUser) && (user || currentUser).is_anonymous === true); }
+  function guestChessUnavailable(error) {
+    return /PGRST202|PGRST205|42P01|42883|schema cache|Could not find the (?:function|table)|anonymous.*(?:disabled|not enabled)|signups? not allowed/i
+      .test(String(error && error.code || '') + ' ' + errorText(error));
+  }
+  function renderGuestChessControls() {
+    var anonymous = isAnonymousUser();
+    var inRoom = !!currentRoomId;
+    var controls = $('online-guest-room-controls');
+    if (!controls) return;
+    controls.classList.toggle('hidden', !anonymous || !!recoveryMode);
+    $('online-guest-create-room').classList.toggle('hidden', !anonymous || inRoom || !!recoveryMode);
+    $('online-guest-exit').classList.toggle('hidden', inRoom);
+    $('online-guest-takeover-control').classList.toggle('hidden',
+      !anonymousChessEnabled() || !currentUser || inRoom || !!recoveryMode || !(anonymous || chessModeSelected()));
+    $('online-leave-room').textContent = anonymous ? 'Exit guest game' : 'Leave room';
+  }
   function authRedirectUrl() {
     return isNative() ? 'com.offerpk.offlineludo://auth-callback' : window.location.origin + window.location.pathname;
   }
@@ -481,6 +501,9 @@
     roomChannel = null;
     roomChannelStatus = 'idle';
     removeRealtimeChannel(channel);
+    var botChannel = botSeatChannel;
+    botSeatChannel = null;
+    removeRealtimeChannel(botChannel);
   }
   function clearAccountChannels() {
     clearRoomChannel();
@@ -576,14 +599,15 @@
     if (!client) {
       announce('Connecting to the online sign-in service…');
       ensureClient().then(function () {
-        if (currentUser) refreshAccount();
-        if (pendingInvite && currentUser) attemptPendingInvite();
+        if (currentUser && !isAnonymousUser()) refreshAccount();
+        else if (currentUser) restoreActiveRoom();
+        if (pendingInvite && currentUser && !isAnonymousUser()) attemptPendingInvite();
       }).catch(function (error) { announce('Online sign-in could not load: ' + errorText(error), true); });
     } else if (currentUser) {
-      refreshAccount();
-      if (!pendingInvite) restoreActiveRoom();
+      if (!isAnonymousUser()) refreshAccount();
+      if (!pendingInvite || isAnonymousUser()) restoreActiveRoom();
     }
-    if (pendingInvite && currentUser) attemptPendingInvite();
+    if (pendingInvite && currentUser && !isAnonymousUser()) attemptPendingInvite();
   }
   function closeOnline() {
     screen.classList.add('hidden');
@@ -596,23 +620,30 @@
     $('online-signup').classList.toggle('hidden', chessMode);
     $('online-email-signup-note').classList.toggle('hidden', chessMode);
     $('online-guest-chess-option').classList.toggle('hidden', !chessMode);
+    $('online-guest-online-option').classList.toggle('hidden', !chessMode || !anonymousChessEnabled() || !!currentUser);
     $('online-auth-title').textContent = chessMode ? 'Online Chess' : 'Sign in with email';
+    renderGuestChessControls();
   }
   function renderAccount() {
     var signedIn = !!currentUser;
+    var anonymous = isAnonymousUser();
+    var accountUser = signedIn && !anonymous;
     var recovering = !!recoveryMode;
     updateChessAuthControls();
     authPanel.classList.toggle('hidden', signedIn || recovering);
     recoveryPanel.classList.toggle('hidden', !recovering);
-    accountPanel.classList.toggle('hidden', !signedIn || recovering);
+    accountPanel.classList.toggle('hidden', !accountUser || recovering);
     roomPanel.classList.toggle('hidden', !signedIn || recovering);
-    if (!signedIn) {
+    $('online-history-panel').classList.toggle('hidden', anonymous);
+    renderGuestChessControls();
+    renderRoomEntryControls();
+    if (!accountUser) {
       onlineStakesEnabled = false;
       onlineChampionshipsEnabled = false;
       onlineChampionship = null;
     }
     updateOnlineStakeControls();
-    $('online-signout').disabled = !signedIn;
+    $('online-signout').disabled = !accountUser;
     ['online-signin', 'online-signup', 'online-reset-request'].forEach(function (id) {
       $(id).disabled = !client || !emailPasswordEnabled();
     });
@@ -622,7 +653,9 @@
         ? 'Online rooms are not configured in this build. You can still play Chess locally as a guest against the computer.'
         : 'Waiting for the Online Ludo Supabase URL and publishable key. Offline play remains available.';
     } else if (chessModeSelected()) {
-      $('online-config-note').textContent = 'Play a local guest game against the computer, or sign in with an existing account for online human rooms.';
+      $('online-config-note').textContent = anonymousChessEnabled()
+        ? 'Play locally as a guest, use the separately gated server guest Chess flow, or sign in with an existing account for online human rooms.'
+        : 'Play a local guest game against the computer, or sign in with an existing account for online human rooms.';
     } else if (!emailPasswordEnabled()) {
       $('online-config-note').textContent = 'Email/password sign-in is disabled for this project. Offline play remains available.';
     } else {
@@ -640,6 +673,12 @@
       if (chessModeSelected()) announce('Play Chess as a guest against the computer, or sign in for online human rooms.');
       else if (client && emailPasswordEnabled()) announce('Sign in to create or join online rooms.');
       else if (client) announce('Online Ludo email/password authentication is not enabled.', true);
+      return;
+    }
+    if (anonymous) {
+      $('online-wallet-coins').textContent = '—';
+      $('online-wallet-diamonds').textContent = '—';
+      if (screen && !screen.classList.contains('hidden')) announce('Guest session · Chess room membership only. No profile, wallet, currency, or referral privileges.');
       return;
     }
     $('online-profile-name').value = '';
@@ -720,7 +759,11 @@
       .finally(function () { $('online-recovery-submit').disabled = !client || !recoveryMode; });
   }
   function refreshAccount() {
-    if (!client || !currentUser) return Promise.resolve();
+    if (!client || !currentUser || isAnonymousUser()) {
+      $('online-wallet-coins').textContent = '—';
+      $('online-wallet-diamonds').textContent = '—';
+      return Promise.resolve();
+    }
     var requestedUserId = currentUser.id;
     refreshOnlineStakeCapability();
     return Promise.all([
@@ -860,7 +903,7 @@
     }
   }
   function refreshHistory() {
-    if (!client || !currentUser) return Promise.resolve();
+    if (!client || !currentUser || isAnonymousUser()) return Promise.resolve();
     if (historyLoadingMore) { historyRefreshPending = true; return Promise.resolve(); }
     var requestedUserId = currentUser.id;
     var requestedSequence = ++historyRequestSequence;
@@ -883,7 +926,7 @@
       });
   }
   function loadMoreHistory() {
-    if (!client || !currentUser || !historyHasMore || historyLoadingMore) return Promise.resolve();
+    if (!client || !currentUser || isAnonymousUser() || !historyHasMore || historyLoadingMore) return Promise.resolve();
     var requestedUserId = currentUser.id;
     var requestedSequence = ++historyRequestSequence;
     var offset = historyRows.length;
@@ -923,8 +966,10 @@
   }
   function renderRoomEntryControls() {
     var hasCurrentRoom = !!currentRoomId;
-    $('online-room-entry').classList.toggle('hidden', hasCurrentRoom);
-    $('online-room-entry-note').classList.toggle('hidden', !hasCurrentRoom);
+    var anonymous = isAnonymousUser();
+    $('online-room-entry').classList.toggle('hidden', hasCurrentRoom || anonymous);
+    $('online-room-entry-note').classList.toggle('hidden', !hasCurrentRoom || anonymous);
+    renderGuestChessControls();
   }
   function renderRoomRules(room) {
     var panel = $('online-room-rules');
@@ -983,8 +1028,12 @@
       else action.setAttribute('aria-describedby', 'online-invite-closed');
     });
     var inviteNotice = $('online-invite-closed');
-    inviteNotice.classList.toggle('hidden', !room || inviteAvailable);
-    inviteNotice.textContent = !room || inviteAvailable ? '' : room.status === 'waiting'
+    var guestRoom = !!(room && (room.botSeat || isAnonymousUser()));
+    ['online-invite-label', 'online-invite-row', 'online-invite-help', 'online-invite-feedback'].forEach(function (id) {
+      $(id).classList.toggle('hidden', guestRoom);
+    });
+    inviteNotice.classList.toggle('hidden', !room || inviteAvailable || guestRoom);
+    inviteNotice.textContent = !room || inviteAvailable || guestRoom ? '' : room.status === 'waiting'
       ? 'An invite link is not available for this table.'
       : room.status === 'active'
         ? 'This table has started. New players cannot join, so invite links are disabled.'
@@ -992,6 +1041,7 @@
     renderRoomEntryControls();
     renderRoomRules(room);
     card.classList.toggle('hidden', !room);
+    renderGuestChessControls();
     if (!room) { $('online-start-room').disabled = true; $('online-chess-resume').classList.add('hidden'); renderMatch(); return; }
     if (room.status === 'completed' || room.status === 'cancelled' || (room.matchState && room.matchState.state && room.matchState.state.phase === 'over')) setRoomConnectionState('ended');
     var roster = Array.isArray(room.roster) ? room.roster : [];
@@ -1007,7 +1057,7 @@
     $('online-room-status').textContent = room.championship_match
       ? room.status === 'active' ? 'Championship match in progress. The server validates the board; leaving counts as a forfeit and advances your opponent.' : room.status === 'completed' ? 'Championship match complete. Refresh your bracket for the next round or final result.' : room.status === 'cancelled' ? 'Championship match forfeited or cancelled. The remaining player may advance.' : 'Championship match · both players are seated and ready. The host starts the round; leaving now advances the opponent by forfeit.'
       : room.status === 'active'
-      ? (room.matchState ? (room.mode === 'ludo_chess' ? 'Ludo Chess is active. Legal moves and match state are validated by the server.' : 'Online Classic match is active. Dice and moves are validated by the server.' + (entryFee ? ' · ' + pool.toLocaleString('en-US') + ' cloud coins are in the winner pool.' : '')) : 'This table predates the current online gameplay update. Create a new table to play online.')
+      ? (room.matchState ? (room.mode === 'ludo_chess' && room.botSeat ? 'Guest Chess is active. The server makes computer replies; a human may claim the open seat at a committed turn boundary.' : room.mode === 'ludo_chess' ? 'Ludo Chess is active. Legal moves and match state are validated by the server.' : 'Online Classic match is active. Dice and moves are validated by the server.' + (entryFee ? ' · ' + pool.toLocaleString('en-US') + ' cloud coins are in the winner pool.' : '')) : 'This table predates the current online gameplay update. Create a new table to play online.')
       : room.status === 'completed' ? 'This table is complete.' + (entryFee ? ' The full ' + pool.toLocaleString('en-US') + '-coin pool has been settled to the winner.' : '') : room.status === 'cancelled' ? 'This table was cancelled.' + (entryFee ? ' Escrowed entry fees were returned.' : '')
         : roster.length < 2 ? 'Waiting for players · ' + roster.length + '/2 minimum players joined; ' + readyCount + ' ready.' + (entryFee ? ' Each player pays ' + entryFee.toLocaleString('en-US') + ' cloud coins when the host starts; current pool: ' + pool.toLocaleString('en-US') + '.' : '')
           : unreadyCount ? roster.length + ' players joined · ' + readyCount + '/' + roster.length + ' ready. The host can start when everyone is ready.' + (entryFee ? ' Each player pays ' + entryFee.toLocaleString('en-US') + ' cloud coins when the host starts; current pool: ' + pool.toLocaleString('en-US') + '.' : '')
@@ -1028,7 +1078,7 @@
       var playerName = document.createElement('b');
       playerName.textContent = member.displayName || member.handle || 'Player';
       var playerState = document.createElement('small');
-      playerState.textContent = 'Seat ' + (member.seat + 1) + ' · ' + (member.ready ? 'Ready' : 'Not ready') + (member.role === 'host' ? ' · Host' : '');
+      playerState.textContent = 'Seat ' + (Number(member.seat) + 1) + ' · ' + (member.isBot ? 'Server computer · open to a human' : member.ready ? 'Ready' : 'Not ready') + (member.role === 'host' ? ' · Host' : '');
       item.append(playerName, playerState);
       $('online-room-roster').appendChild(item);
     });
@@ -1045,11 +1095,17 @@
   function renderChessNewRoomAction(state, room) {
     var completed = !!(room && room.mode === 'ludo_chess' && state && state.phase === 'over');
     var button = $('online-chess-new-room');
+    var anonymous = isAnonymousUser();
     button.classList.toggle('hidden', !completed);
-    button.disabled = !client || !currentUser || !!createNewChessRoom.pending;
-    button.textContent = createNewChessRoom.pending ? 'Creating Chess room…' : 'Create another Chess room';
-    button.setAttribute('aria-busy', String(!!createNewChessRoom.pending));
-    $('online-chess-next-game-note').classList.toggle('hidden', !completed);
+    button.disabled = !client || !currentUser || !!createNewChessRoom.pending || guestChessBusy;
+    button.textContent = createNewChessRoom.pending || guestChessBusy ? 'Creating Chess room…'
+      : anonymous ? 'Start another guest Chess game' : 'Create another Chess room';
+    button.setAttribute('aria-busy', String(!!createNewChessRoom.pending || guestChessBusy));
+    var note = $('online-chess-next-game-note');
+    note.classList.toggle('hidden', !completed);
+    note.textContent = anonymous
+      ? 'Starts a fresh server guest Chess game against the computer. This game stays finished.'
+      : "Creates a fresh two-player invite room. Share its link to play again; this game's result stays in your history.";
   }
   function initializeChessNewRoomActions() {
     var actions = $('online-chess-actions');
@@ -1077,6 +1133,12 @@
     var isOfferer = !!(offer && member && Number(offer.offered_by) === Number(member.seat));
     var hasOffer = !!offer;
     var canAct = isActive && isSynchronized && !pendingMatchAction;
+    if (room.botSeat) {
+      ['online-chess-offer-draw', 'online-chess-withdraw-draw', 'online-chess-accept-draw', 'online-chess-decline-draw']
+        .forEach(function (id) { $(id).classList.add('hidden'); $(id).disabled = true; });
+      $('online-chess-draw-status').textContent = 'Draw offers are unavailable while the computer seat is open. A human takeover enables normal draw offers.';
+      return;
+    }
     $('online-chess-offer-draw').classList.toggle('hidden', !isActive || hasOffer || !!pendingMatchAction);
     $('online-chess-withdraw-draw').classList.toggle('hidden', !isActive || !isOfferer);
     $('online-chess-accept-draw').classList.toggle('hidden', !isActive || !hasOffer || isOfferer);
@@ -1304,6 +1366,7 @@
   function createNewChessRoom() {
     var state = currentRoom && currentRoom.matchState && currentRoom.matchState.state;
     if (!client || !currentUser || !currentRoom || currentRoom.mode !== 'ludo_chess' || !state || state.phase !== 'over' || createNewChessRoom.pending) return;
+    if (isAnonymousUser()) { startOnlineGuestChess(); return; }
     createNewChessRoom.pending = true;
     renderMatch();
     announce('Creating a fresh two-player Chess invite room…');
@@ -1847,7 +1910,7 @@
     });
   }
   function restoreActiveRoom() {
-    if (!client || !currentUser || recoveryMode) return Promise.resolve(null);
+    if (!client || !currentUser || recoveryMode || guestChessBusy) return Promise.resolve(null);
     renderRoomEntryControls();
     var userId = currentUser.id;
     var roomId = currentRoomId;
@@ -1901,12 +1964,21 @@
     var requestedRoomId = currentRoomId;
     var userId = currentUser.id;
     var requestSequence = ++roomRefreshSequence;
+    // The guest Chess migration may not be applied on this server yet. A
+    // missing bot-seat table must degrade to "no computer seat", never to a
+    // reconnecting room that pauses ordinary signed-in play.
+    var botSeatRead = (anonymousChessEnabled() || isAnonymousUser())
+      ? client.from('ludo_chess_bot_seats').select('seat,bot_kind').eq('room_id', requestedRoomId)
+        .then(function (result) { return result && !result.error ? result : { data: [], error: null }; },
+              function () { return { data: [], error: null }; })
+      : Promise.resolve({ data: [], error: null });
     return Promise.all([
       readRoomRecord(requestedRoomId),
       client.from('room_members').select('user_id,seat,role,ready,disconnected_at').eq('room_id', requestedRoomId),
       client.from('room_invites').select('invite_code').eq('room_id', requestedRoomId).limit(1).maybeSingle(),
       client.from('match_states').select('room_id,version,state,updated_at').eq('room_id', requestedRoomId).maybeSingle(),
-      client.from('ludo_chess_matches').select('room_id,version,state,draw_offer,updated_at').eq('room_id', requestedRoomId).maybeSingle()
+      client.from('ludo_chess_matches').select('room_id,version,state,draw_offer,updated_at').eq('room_id', requestedRoomId).maybeSingle(),
+      botSeatRead
     ]).then(function (results) {
       if (results.some(function (result) { return result.error; })) throw results.filter(function (result) { return result.error; })[0].error;
       if (!results[0].data) {
@@ -1923,7 +1995,10 @@
         throw notMember;
       }
       var ids = roster.map(function (member) { return member.user_id; });
-      return client.from('profiles').select('id,display_name,handle').in('id', ids).then(function (profileResult) {
+      var profileRead = isAnonymousUser()
+        ? Promise.resolve({ data: [], error: null })
+        : client.from('profiles').select('id,display_name,handle').in('id', ids);
+      return profileRead.then(function (profileResult) {
         if (profileResult.error) throw profileResult.error;
         if (requestSequence !== roomRefreshSequence || currentRoomId !== requestedRoomId || !currentUser || currentUser.id !== userId) return null;
         var profiles = {};
@@ -1933,15 +2008,20 @@
         if (existingRoom && existingRoom.matchState && serverMatchState && Number(existingRoom.matchState.version) > Number(serverMatchState.version)) serverMatchState = existingRoom.matchState;
         var roomStatus = results[0].data.status;
         if (existingRoom && (existingRoom.status === 'completed' || existingRoom.status === 'cancelled') && roomStatus === 'active') roomStatus = existingRoom.status;
+        var botSeat = results[5] && results[5].data && results[5].data[0] || null;
+        var visibleRoster = roster.map(function (member) {
+          var profile = profiles[member.user_id] || {};
+          return Object.assign({}, member, { displayName: profile.display_name || (member.user_id === userId && isAnonymousUser() ? 'You · Guest' : undefined), handle: profile.handle });
+        });
+        if (botSeat) visibleRoster.push({ user_id: 'server-computer:' + requestedRoomId, seat: Number(botSeat.seat), role: 'bot', ready: true, displayName: 'Computer', handle: '', isBot: true });
+        visibleRoster.sort(function (a, b) { return Number(a.seat) - Number(b.seat); });
         currentRoom = Object.assign({}, results[0].data, {
           lockedRulesAvailable: results[0].lockedRulesAvailable !== false && Object.prototype.hasOwnProperty.call(results[0].data, 'locked_rules'),
           status: roomStatus,
           inviteCode: results[2].data ? results[2].data.invite_code : '',
           matchState: serverMatchState,
-          roster: roster.map(function (member) {
-            var profile = profiles[member.user_id] || {};
-            return Object.assign({}, member, { displayName: profile.display_name, handle: profile.handle });
-          })
+          botSeat: botSeat,
+          roster: visibleRoster
         });
         var mine = roster.filter(function (member) { return member.user_id === userId; })[0];
         currentRoom.myReady = !!mine.ready;
@@ -1989,6 +2069,16 @@
     channel.roomId = roomId;
     channel.userId = userId;
     roomChannel = channel;
+    if (anonymousChessEnabled() || isAnonymousUser()) {
+      var botChannel = client.channel('crossfour-bot-seat-' + roomId)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'ludo_chess_bot_seats', filter: 'room_id=eq.' + roomId }, refreshRoom);
+      botChannel.roomId = roomId;
+      botChannel.userId = userId;
+      botSeatChannel = botChannel;
+      // Errors are ignored on purpose: takeover/move still refresh through
+      // the room_members and ludo_chess_matches subscriptions above.
+      botChannel.subscribe(function () {});
+    }
     roomChannelStatus = 'joining';
     channel.subscribe(function (state) {
       if (roomChannel !== channel || currentRoomId !== roomId || !currentUser || currentUser.id !== userId) return;
@@ -2083,7 +2173,7 @@
     profileChannel.userId = userId;
   }
   function subscribeHistory() {
-    if (!client || !currentUser) return;
+    if (!client || !currentUser || isAnonymousUser()) return;
     if (historyChannel && historyChannel.userId === currentUser.id) return;
     if (historyChannel) client.removeChannel(historyChannel);
     var userId = currentUser.id;
@@ -2117,7 +2207,10 @@
     renderRoomEntryControls();
     sessionStorage.setItem('crossfour.online.room', currentRoomId);
     setRoomConnectionState('connecting');
-    announce(result.championship ? 'Championship match room opened. Both players are pre-seated and ready.' : result.status === 'waiting' ? 'Room ready. Share the code to invite another player.' : 'Joined the waiting room.');
+    announce(result.championship ? 'Championship match room opened. Both players are pre-seated and ready.'
+      : result.bot_seat != null || (isAnonymousUser() && result.status === 'active') ? 'Guest Chess room opened. The server makes computer replies.'
+      : result.seat != null && result.bot_seat === null ? 'You took the computer seat. The server preserved the match position.'
+      : result.status === 'waiting' ? 'Room ready. Share the code to invite another player.' : 'Joined the waiting room.');
     subscribeRoom();
     return refreshRoom();
   }
@@ -2128,7 +2221,7 @@
     window.history.replaceState({}, '', window.location.pathname + window.location.hash);
   }
   function attemptPendingInvite() {
-    if (!pendingInvite || !currentUser || handlingPendingInvite || pendingInviteAttemptUserId === currentUser.id) return Promise.resolve();
+    if (!pendingInvite || !currentUser || isAnonymousUser() || handlingPendingInvite || pendingInviteAttemptUserId === currentUser.id) return Promise.resolve();
     var userId = currentUser.id;
     var code = pendingInvite;
     pendingInviteAttemptUserId = userId;
@@ -2171,6 +2264,95 @@
         joinButton.textContent = 'Join';
         codeInput.disabled = false;
       });
+  }
+  function startOnlineGuestChess() {
+    if (!anonymousChessEnabled()) return announce('Online guest Chess is not enabled in this build. The local guest game remains available.', true);
+    if (guestChessBusy) return Promise.resolve();
+    if (currentUser && !isAnonymousUser()) return announce('Sign out of the account before starting an anonymous guest game.', true);
+    guestChessBusy = true;
+    announce('Starting a server-backed guest Chess session…');
+    return ensureClient().then(function () {
+      if (currentUser && isAnonymousUser()) return currentUser;
+      return client.auth.getSession().then(function (result) {
+        if (result.error) throw result.error;
+        var session = result.data && result.data.session;
+        if (session && session.user) {
+          applyAuthSession('GET_SESSION', session);
+          if (isAnonymousUser(session.user)) return session.user;
+          throw new Error('Sign out of the account before starting an anonymous guest game.');
+        }
+        return client.auth.signInAnonymously().then(function (signInResult) {
+          if (signInResult.error) throw signInResult.error;
+          var nextSession = signInResult.data && signInResult.data.session;
+          if (!nextSession || !isAnonymousUser(nextSession.user)) throw new Error('Anonymous sign-in did not return a guest session.');
+          currentUser = nextSession.user;
+          renderAccount();
+          return currentUser;
+        });
+      });
+    }).then(function () {
+      var requestId;
+      try { requestId = sessionStorage.getItem('crossfour.online.guest-room-request') || ''; } catch (_) { requestId = ''; }
+      if (!requestId) {
+        requestId = makeActionId();
+        try { sessionStorage.setItem('crossfour.online.guest-room-request', requestId); } catch (_) {}
+      }
+      return callRpc('create_guest_ludo_chess_room', { p_action_id: requestId }).then(function (result) {
+        try { sessionStorage.removeItem('crossfour.online.guest-room-request'); } catch (_) {}
+        return attachRoom(result);
+      });
+    }).then(function () {
+      announce('Guest Chess is online. The server makes legal computer replies; another player can take the open seat between committed turns. No profile or wallet is used.');
+    }).catch(function (error) {
+      announce(guestChessUnavailable(error)
+        ? 'Online guest Chess is not available on this server yet. The local guest game remains available.'
+        : 'Online guest Chess could not start: ' + errorText(error) + '. The local guest game remains available.', true);
+    }).finally(function () {
+      guestChessBusy = false;
+      renderGuestChessControls();
+      renderMatch();
+    });
+  }
+  function joinOpenGuestChess() {
+    if (!anonymousChessEnabled()) return announce('Online guest Chess is not enabled in this build.', true);
+    if (!client || !currentUser || currentRoomId) return announce('Leave the current room before joining an open guest Chess game.', true);
+    if (guestChessBusy) return Promise.resolve();
+    guestChessBusy = true;
+    var attempts = 0;
+    function attemptTakeover() {
+      attempts++;
+      return callRpc('find_ludo_chess_bot_room', {}).then(function (candidate) {
+        if (!candidate || !candidate.room_id) throw new Error('No open guest Chess games are available right now.');
+        return callRpc('takeover_ludo_chess_bot_room', {
+          p_room_id: candidate.room_id,
+          p_expected_version: Number(candidate.version),
+          p_action_id: makeActionId()
+        });
+      }).then(function (result) {
+        return attachRoom(result).then(function () {
+          announce('You took the computer seat at a committed turn boundary. The server preserved the match position.');
+        });
+      }).catch(function (error) {
+        if (attempts < 3 && error && ['40001', '55000', '23505', 'P0002'].indexOf(error.code) >= 0) return attemptTakeover();
+        announce(guestChessUnavailable(error)
+          ? 'Open guest Chess games are not available on this server yet.'
+          : 'Could not join an open guest Chess game: ' + errorText(error), true);
+      });
+    }
+    announce('Finding an open guest Chess game…');
+    return attemptTakeover().finally(function () {
+      guestChessBusy = false;
+      renderGuestChessControls();
+    });
+  }
+  function exitGuestSession() {
+    if (!client || !isAnonymousUser()) return Promise.resolve();
+    return client.auth.signOut().then(function (result) {
+      if (result.error) throw result.error;
+      clearAccountChannels();
+      clearRoomSelection(true);
+      announce('Guest session ended. Sign in with an account, or play the local guest game.');
+    }).catch(function (error) { announce('Guest sign-out failed: ' + errorText(error), true); });
   }
   function handleNativeCallback(url) {
     if (!url) return Promise.resolve();
@@ -2326,18 +2508,20 @@
   }
   function leaveCurrentRoom(roomId) {
     if (!roomId || roomId !== currentRoomId) return Promise.resolve(false);
-    announce('Leaving the room…');
+    var wasAnonymous = isAnonymousUser();
+    announce(wasAnonymous ? 'Ending the guest game…' : 'Leaving the room…');
     return callRpc('leave_room', { p_room_id: roomId })
       .then(function () {
         if (currentRoomId !== roomId) return false;
         clearRoomSelection(true);
+        if (wasAnonymous) return exitGuestSession().then(function () { return true; });
         announce('You left the room.');
         if (!screen.classList.contains('hidden')) $('online-quick-match').focus({ preventScroll: true });
         return refreshHistory().then(function () { return true; });
       })
       .catch(function (error) {
         if (currentRoomId === roomId) {
-          announce('Could not leave room: ' + errorText(error), true);
+          announce((wasAnonymous ? 'Guest exit failed: ' : 'Could not leave room: ') + errorText(error), true);
           $('online-leave-room').focus({ preventScroll: true });
         }
         return false;
@@ -2345,7 +2529,10 @@
   }
   function requestLeaveRoom() {
     var roomId = currentRoomId;
-    if (!roomId) return;
+    if (!roomId) {
+      if (isAnonymousUser()) exitGuestSession();
+      return;
+    }
     if (currentRoom && currentRoom.id === roomId && currentRoom.status === 'active') {
       confirmOnlineActiveRoomLeave(roomId);
       return;
@@ -2364,6 +2551,10 @@
       signInWithPassword();
     });
     $('online-signup').addEventListener('click', signUpWithPassword);
+    $('online-play-online-guest').addEventListener('click', startOnlineGuestChess);
+    $('online-guest-create-room').addEventListener('click', startOnlineGuestChess);
+    $('online-join-guest-chess').addEventListener('click', joinOpenGuestChess);
+    $('online-guest-exit').addEventListener('click', exitGuestSession);
     $('online-reset-request').addEventListener('click', requestPasswordReset);
     $('online-recovery-form').addEventListener('submit', updateRecoveredPassword);
     restoreLobbyPreferences();
@@ -2682,11 +2873,14 @@
   function startUserSession() {
     if (!currentUser || recoveryMode) return;
     var userId = currentUser.id;
-    refreshAccount();
-    subscribeWallet();
-    subscribeProfile();
+    if (!isAnonymousUser()) {
+      refreshAccount();
+      subscribeWallet();
+      subscribeProfile();
+    }
     subscribeHistory();
-    if (pendingInvite) attemptPendingInvite();
+    if (pendingInvite && !isAnonymousUser()) attemptPendingInvite();
+    else if (isAnonymousUser()) restoreActiveRoom();
     else cleanupStaleWaitingRooms().then(function () {
       if (currentUser && currentUser.id === userId && !recoveryMode) restoreActiveRoom();
     });
