@@ -114,7 +114,7 @@ async function captureRoomPreview(page) {
         clientCalls: [], authCalls: [], rpcCalls: [], channels: [], authListeners: [],
         removedChannels: 0, activeRoomId: null, failRpc: null, failAuth: null, joinResult: null, session: resumeFixture && resumeFixture.session || null,
         delayRpc: null, delayRpcMs: 0,
-        delayNextRead: null, deferNextReadyRpc: false, releaseReadyRpc: null,
+        delayNextRead: null, failNextHistoryRead: false, deferNextReadyRpc: false, releaseReadyRpc: null,
         actionResponses: {}, chessActionResponses: {}, championship: null, rollCount: 0, forceChessStale: false, dropChessResponseAfterCommit: false, dropNextDrawResponseAfterCommit: false,
         deferNextStartRpc: false, releaseStartRoomRpc: null,
         tables: resumeFixture && resumeFixture.tables || {
@@ -186,6 +186,10 @@ async function captureRoomPreview(page) {
             if (operation === 'update') {
               matchedRows.forEach(row => Object.assign(row, patch));
               return { data: null, error: null };
+            }
+            if (table === 'match_history' && state.failNextHistoryRead) {
+              state.failNextHistoryRead = false;
+              return { data: null, error: { message: 'Simulated history read failure' } };
             }
             const rows = matchedRows.map(row => JSON.parse(JSON.stringify(row)));
             const ranged = rangeBounds === null ? rows : rows.slice(rangeBounds.from, rangeBounds.to + 1);
@@ -871,6 +875,43 @@ async function captureRoomPreview(page) {
     await page.click('#online-start-room');
       await page.waitForFunction(() => document.querySelector('#online-room-status').textContent.includes('validated by the server'));
     await page.waitForFunction(() => document.querySelector('#online-history-list').textContent.includes('Classic · Active'));
+    await page.evaluate(() => {
+      const state = window.__mockBackend;
+      state.failNextHistoryRead = true;
+      state.emit('match_history', { event: 'UPDATE', new: state.tables.match_history[0] });
+    });
+    await page.waitForFunction(() => !document.querySelector('#online-history-feedback').classList.contains('hidden') && !document.querySelector('#online-history-retry').disabled);
+    assert.match(await page.$eval('#online-history-feedback-message', el => el.textContent), /could not be refreshed/i, 'history failures are explained beside the history list');
+    assert.equal(await page.$$eval('#online-history-list li', items => items.length), 1, 'a failed refresh preserves the last successful history rows');
+    await page.evaluate(() => { window.__mockBackend.delayNextRead = { table: 'match_history', ms: 120 }; });
+    await page.evaluate(() => document.querySelector('#online-history-retry').click());
+    await page.waitForFunction(() => !document.querySelector('#online-history-feedback').classList.contains('hidden') && document.querySelector('#online-history-retry').disabled && document.querySelector('#online-history-feedback-message').textContent.includes('Refreshing'));
+    await page.waitForFunction(() => document.querySelector('#online-history-feedback').classList.contains('hidden') && document.querySelector('#online-history-list').textContent.includes('Classic · Active'));
+    assert.equal(await page.$eval('#online-status', el => el.textContent), 'Match history refreshed.', 'manual retry clears the prior global error status');
+    await page.evaluate(() => {
+      const state = window.__mockBackend;
+      state.delayNextRead = { table: 'match_history', ms: 180 };
+      state.emit('match_history', { event: 'UPDATE', new: state.tables.match_history[0] });
+      setTimeout(() => {
+        const row = state.tables.match_history[0];
+        row.status = 'completed';
+        state.emit('match_history', { event: 'UPDATE', new: row });
+      }, 10);
+    });
+    await page.waitForFunction(() => document.querySelector('#online-history-list').textContent.includes('Classic · Completed'));
+    await new Promise(resolve => setTimeout(resolve, 220));
+    assert.match(await page.$eval('#online-history-list', el => el.textContent), /Classic · Completed/, 'a slower stale response cannot overwrite a newer history refresh');
+    await page.evaluate(() => {
+      const state = window.__mockBackend;
+      state.tables.match_history[0].status = 'active';
+      state.emit('match_history', { event: 'UPDATE', new: state.tables.match_history[0] });
+    });
+    await page.waitForFunction(() => document.querySelector('#online-history-list').textContent.includes('Classic · Active'));
+    if (process.env.ONLINE_HISTORY_RETRY_ONLY === '1') {
+      assert.deepEqual(errors, [], 'history retry does not cause browser runtime errors');
+      console.log('Online history retry browser checks passed.');
+      return;
+    }
       await page.waitForFunction(() => !document.querySelector('#online-match-panel').classList.contains('hidden') && document.querySelector('#online-match-version').textContent === 'Version 0');
     const recoveryRpcStart = await page.evaluate(() => window.__mockBackend.rpcCalls.length);
     await page.evaluate(() => {

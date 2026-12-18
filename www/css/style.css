@@ -1352,6 +1352,9 @@ body.light .theme-card, body.light .theme-preview-card { border-color: rgba(77,1
 .online-room-roster small, .online-history-list small { color: var(--muted); font-size: 10px; text-align: right; }
 .online-history-list li { align-items: flex-start; flex-direction: column; }
 .online-history-list small { text-align: left; }
+.online-history-feedback { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
+.online-history-feedback p { margin: 0; color: var(--muted); font-size: 12px; }
+.online-history-feedback .btn { min-height: 40px; }
 .online-history-outcome { display: inline-flex; align-items: center; width: fit-content; max-width: 100%; padding: 3px 8px; border-radius: 999px; color: var(--muted); background: rgba(255,255,255,.055); font-size: 10px; font-weight: 750; line-height: 1.3; }
 .online-history-outcome[data-outcome="win"] { color: #86e2b3; background: rgba(115,224,176,.12); }
 .online-history-outcome[data-outcome="loss"] { color: #f2b6aa; background: rgba(229,126,112,.11); }
