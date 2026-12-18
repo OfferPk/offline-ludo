@@ -97,6 +97,7 @@ function startLocalServer() {
           in(field, values) { filters.push({ kind: 'in', field, values: Array.from(values || []) }); return builder; },
           order() { return builder; },
           limit(value) { maxRows = value; return builder; },
+          range() { return builder; },
           maybeSingle() { return execute(true); },
           then(resolve, reject) { return execute(false).then(resolve, reject); }
         };
@@ -134,7 +135,7 @@ function startLocalServer() {
               signOut() { state.session = null; return Promise.resolve({ error: null }); }
             },
             from: queryBuilder,
-            rpc(name, args) { state.rpcCalls.push({ name, args }); return Promise.resolve({ data: null, error: { message: 'Unexpected RPC in navigation-only test: ' + name } }); },
+            rpc(name, args) { state.rpcCalls.push({ name, args }); if (name === 'online_stakes_enabled') return Promise.resolve({ data: { enabled: false, version: 2, championships: false }, error: null }); if (name === 'expire_stale_waiting_rooms') return Promise.resolve({ data: null, error: null }); return Promise.resolve({ data: null, error: { message: 'Unexpected RPC in navigation-only test: ' + name } }); },
             channel: makeChannel,
             removeChannel(channel) { if (channel) channel.removed = true; return Promise.resolve('ok'); }
           };
@@ -145,11 +146,21 @@ function startLocalServer() {
     await page.click('#btn-online');
     await page.waitForFunction(() => !document.querySelector('#online-room-card').classList.contains('hidden') && document.querySelector('#online-room-connection').dataset.state === 'connected');
     await page.waitForFunction(() => !document.querySelector('#game').classList.contains('hidden') && window.__cf && window.__cf.game && window.__cf.game.online);
+    assert.equal(await page.$eval('#online', element => element.classList.contains('hidden')), true, 'the lobby is hidden while the restored Classic board is active');
     assert.equal(await page.$eval('#btn-home', element => element.getAttribute('aria-label')), 'Room details', 'the Classic board navigation control is named for its destination');
     assert.equal(await page.$eval('#online-classic-resume-actions', element => element.classList.contains('hidden')), true, 'the resume action is not shown while the board is already open');
 
+    if (process.env.PREVIEW_DIR) {
+      await fs.promises.mkdir(process.env.PREVIEW_DIR, { recursive: true });
+      await page.screenshot({ path: path.join(process.env.PREVIEW_DIR, 'online-active-room-board-mobile.png'), fullPage: true });
+      await page.setViewport({ width: 1280, height: 900, isMobile: true, hasTouch: true, deviceScaleFactor: 1 });
+      await page.screenshot({ path: path.join(process.env.PREVIEW_DIR, 'online-active-room-board-desktop.png'), fullPage: true });
+      await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
+    }
+
     await page.click('#btn-home');
     await page.waitForFunction(() => document.querySelector('#game').classList.contains('hidden') && !document.querySelector('#online-classic-resume-actions').classList.contains('hidden'));
+    assert.equal(await page.$eval('#online', element => element.classList.contains('hidden')), false, 'room details become visible when the board is dismissed');
     assert.equal(await page.evaluate(() => document.activeElement.id), 'online-classic-resume', 'focus moves to the return-to-board action when room details open');
 
     await page.evaluate(() => {
@@ -162,6 +173,7 @@ function startLocalServer() {
     });
     await page.waitForFunction(() => document.querySelector('#online-match-version').textContent === 'Version 1');
     assert.equal(await page.$eval('#game', element => element.classList.contains('hidden')), true, 'a realtime match update does not unexpectedly reopen the board');
+    assert.equal(await page.$eval('#online', element => element.classList.contains('hidden')), false, 'realtime updates keep the visible room-details screen in front');
     assert.equal(await page.evaluate(() => window.__cf.game.st.turn), 1, 'hidden board state and countdown hooks follow the latest server snapshot');
 
     if (process.env.PREVIEW_DIR) {
@@ -180,11 +192,12 @@ function startLocalServer() {
     await page.evaluate(() => document.querySelector('#online-classic-resume').scrollIntoView({ block: 'center' }));
     await page.click('#online-classic-resume');
     await page.waitForFunction(() => !document.querySelector('#game').classList.contains('hidden') && window.__cf.game && window.__cf.game.online && window.__cf.game.st.turn === 1);
+    assert.equal(await page.$eval('#online', element => element.classList.contains('hidden')), true, 'resuming hides room details behind the active board again');
     assert.equal(await page.evaluate(() => window.__cf.game.st.turn), 1, 'returning opens the latest server turn, not the stale snapshot');
     assert.equal(await page.evaluate(() => document.activeElement.id), 'btn-home', 'focus returns to the board navigation control after resume');
     assert.deepEqual(errors, [], 'the mocked Online room flow has no uncaught JavaScript errors');
     assert.deepEqual(sdkRequests, [], 'the test makes no external Supabase SDK requests');
-    assert.deepEqual(await page.evaluate(() => window.__mockBackend.rpcCalls), [], 'the navigation test performs no room actions');
+    assert.deepEqual(await page.evaluate(() => window.__mockBackend.rpcCalls.map(call => call.name).filter(name => name !== 'online_stakes_enabled' && name !== 'expire_stale_waiting_rooms')), [], 'the navigation test performs no room actions');
     console.log('Online Classic board navigation browser test passed (dismiss, realtime update while hidden, and resume on the latest server state).');
     if (process.env.PREVIEW_DIR) console.log('Preview directory:', path.resolve(process.env.PREVIEW_DIR));
   } finally {

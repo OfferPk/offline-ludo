@@ -2830,7 +2830,9 @@
     $('online-classic-resume').addEventListener('click', resumeClassicBoard);
     $('online-leave-room').addEventListener('click', requestLeaveRoom);
     function refreshAfterReconnect() {
-      if (!currentUser || !client || screen.classList.contains('hidden')) return;
+      // The lobby screen hides behind the active Classic board; reconnect
+      // refresh must still run while that board is the visible screen.
+      if (!currentUser || !client || (screen.classList.contains('hidden') && $('game').classList.contains('hidden'))) return;
       if (!currentRoomId) { restoreActiveRoom(); return; }
       var roomId = currentRoomId;
       var userId = currentUser.id;

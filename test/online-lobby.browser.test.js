@@ -958,7 +958,10 @@ async function captureRoomPreview(page) {
       await page.waitForFunction(() => document.querySelector('#online-status').textContent.includes('Retry uses the same action ID.'));
       const firstRollId = await page.evaluate(() => window.__mockBackend.rpcCalls.findLast(call => call.name === 'roll_match').args.p_action_id);
       await page.evaluate(() => { window.__mockBackend.failRpc = null; });
-      await page.click('#online-match-retry');
+      // The lobby is hidden behind the active board, so retry through the
+      // board's own retry control (same pending-action handler).
+      assert.equal(await page.$eval('#online', el => el.classList.contains('hidden')), true, 'the lobby stays hidden behind the active Classic board');
+      await page.click('#online-board-retry');
       await page.waitForFunction(() => document.querySelector('#online-match-version').textContent === 'Version 2' && document.querySelector('#online-match-dice').textContent.includes('rolled 6'));
       await page.evaluate(() => document.querySelector('#game .pod[data-seat="0"] .pdice').click());
       await page.waitForFunction(() => document.querySelector('#online-match-version').textContent === 'Version 3' && document.querySelector('#online-match-turn').textContent.includes('choose a legal token move'));
