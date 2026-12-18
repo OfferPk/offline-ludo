@@ -59,6 +59,7 @@ const SHELL_ASSETS = [
   './js/online-history-filter.js',
   './js/online-classic-standings.js',
   './js/online-classic-result-share.js',
+  './js/online-classic-room-summary.js',
   './js/online-room-preferences.js',
   './js/online.js',
   './js/ludo-chess-discovery.js',

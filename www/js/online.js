@@ -1067,6 +1067,12 @@
         : roster.length < 2 ? 'Waiting for players · ' + roster.length + '/2 minimum players joined; ' + readyCount + ' ready.' + (entryFee ? ' Each player pays ' + entryFee.toLocaleString('en-US') + ' cloud coins when the host starts; current pool: ' + pool.toLocaleString('en-US') + '.' : '')
           : unreadyCount ? roster.length + ' players joined · ' + readyCount + '/' + roster.length + ' ready. The host can start when everyone is ready.' + (entryFee ? ' Each player pays ' + entryFee.toLocaleString('en-US') + ' cloud coins when the host starts; current pool: ' + pool.toLocaleString('en-US') + '.' : '')
             : roster.length + ' players joined · everyone is ready. The host can start the table.' + (entryFee ? ' Each player pays ' + entryFee.toLocaleString('en-US') + ' cloud coins when the host starts; current pool: ' + pool.toLocaleString('en-US') + '.' : '');
+    var turnSummary = window.OnlineClassicRoomSummary ? window.OnlineClassicRoomSummary.describe(room, currentUser && currentUser.id) : '';
+    var turnSummaryLine = $('online-classic-turn-summary');
+    if (turnSummaryLine) {
+      turnSummaryLine.classList.toggle('hidden', !turnSummary);
+      if (turnSummaryLine.textContent !== turnSummary) turnSummaryLine.textContent = turnSummary;
+    }
     $('online-invite-code').value = room.inviteCode || '';
     var startButton = $('online-start-room');
     startButton.classList.toggle('hidden', room.status !== 'waiting' || !isHost);
