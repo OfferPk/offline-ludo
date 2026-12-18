@@ -1,6 +1,6 @@
 # Privacy Policy – Online Ludo
 
-_Last updated: December 18, 2026 · App version covered: 1.9.6_
+_Last updated: December 18, 2026 · App version covered: 1.9.7_
 
 Online Ludo ("the app") is developed by **OfferPk**. This policy explains what information is handled when you use the app on Android or play the web version.
 
