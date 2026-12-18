@@ -15,6 +15,8 @@
   var readyRequestRoomId = '';
   var currentUser = null;
   var creatingClassicNextRoom = false;
+  var profileNameDraftUserId = '';
+  var profileNameDraftValue = '';
   var pendingMatchAction = null;
   var selectedChessSquare = -1;
   var selectedChessMoves = [];
@@ -670,6 +672,10 @@
       return;
     }
     if (!signedIn) {
+      profileNameDraftUserId = '';
+      profileNameDraftValue = '';
+      if (window.OnlineProfileNameFeedback) window.OnlineProfileNameFeedback.setValue('');
+      else $('online-profile-name').value = '';
       $('online-wallet-coins').textContent = '—';
       $('online-wallet-diamonds').textContent = '—';
       if (chessModeSelected()) announce('Play Chess as a guest against the computer, or sign in for online human rooms.');
@@ -678,12 +684,15 @@
       return;
     }
     if (anonymous) {
+      profileNameDraftUserId = '';
+      profileNameDraftValue = '';
+      if (window.OnlineProfileNameFeedback) window.OnlineProfileNameFeedback.setValue('');
+      else $('online-profile-name').value = '';
       $('online-wallet-coins').textContent = '—';
       $('online-wallet-diamonds').textContent = '—';
       if (screen && !screen.classList.contains('hidden')) announce('Guest session · Chess room membership only. No profile, wallet, currency, or referral privileges.');
       return;
     }
-    $('online-profile-name').value = '';
     $('online-profile-handle').textContent = 'Loading profile…';
   }
   function readCredentials() {
@@ -780,7 +789,15 @@
       var profile = results[0].data;
       var wallet = results[1].data;
       if (profile) {
-        $('online-profile-name').value = profile.display_name || '';
+        var profileNameField = $('online-profile-name');
+        var savedDisplayName = profile.display_name || '';
+        var hasCurrentDraft = profileNameDraftUserId === requestedUserId && profileNameDraftValue === profileNameField.value;
+        if (!hasCurrentDraft || profileNameDraftValue === savedDisplayName) {
+          profileNameDraftUserId = '';
+          profileNameDraftValue = '';
+          if (window.OnlineProfileNameFeedback) window.OnlineProfileNameFeedback.setValue(savedDisplayName);
+          else profileNameField.value = savedDisplayName;
+        }
         $('online-profile-handle').textContent = '@' + (profile.handle || 'player');
       } else {
         $('online-profile-handle').textContent = 'Profile is being created…';
@@ -2611,14 +2628,30 @@
         clearRoomSelection(true);
       }).catch(function (error) { announce('Sign-out failed: ' + errorText(error), true); });
     });
+    $('online-profile-name').addEventListener('input', function () {
+      if (!currentUser || isAnonymousUser()) return;
+      profileNameDraftUserId = currentUser.id;
+      profileNameDraftValue = this.value;
+    });
     $('online-profile-form').addEventListener('submit', function (event) {
       event.preventDefault();
       if (!client || !currentUser) return;
-      var displayName = $('online-profile-name').value.trim();
+      var requestedUserId = currentUser.id;
+      var profileNameField = $('online-profile-name');
+      var submittedValue = profileNameField.value;
+      var displayName = submittedValue.trim();
       if (!displayName || displayName.length > 32) return announce('Choose a display name from 1 to 32 characters.', true);
-      client.from('profiles').update({ display_name: displayName }).eq('id', currentUser.id)
+      client.from('profiles').update({ display_name: displayName }).eq('id', requestedUserId)
         .then(function (result) {
           if (result.error) throw result.error;
+          if (currentUser && currentUser.id === requestedUserId && profileNameDraftUserId === requestedUserId &&
+            profileNameDraftValue === submittedValue && profileNameField.value === submittedValue) {
+            if (window.OnlineProfileNameFeedback) window.OnlineProfileNameFeedback.setValue(displayName);
+            else profileNameField.value = displayName;
+            profileNameDraftUserId = '';
+            profileNameDraftValue = '';
+          }
+          if (!currentUser || currentUser.id !== requestedUserId) return;
           announce('Display name saved to your online profile.');
           return refreshAccount().then(function () { return refreshRoom(); });
         }).catch(function (error) { announce('Profile update failed: ' + errorText(error), true); });
@@ -2904,7 +2937,13 @@
     var oldUserId = currentUser && currentUser.id;
     var nextUserId = nextUser && nextUser.id;
     var identityChanged = oldUserId !== nextUserId;
-    if (identityChanged) authSessionGeneration++;
+    if (identityChanged) {
+      authSessionGeneration++;
+      profileNameDraftUserId = '';
+      profileNameDraftValue = '';
+      if (window.OnlineProfileNameFeedback) window.OnlineProfileNameFeedback.setValue('');
+      else $('online-profile-name').value = '';
+    }
     if (event === 'PASSWORD_RECOVERY') recoveryMode = true;
     else if (event === 'SIGNED_OUT') recoveryMode = false;
     if (oldUserId && oldUserId !== nextUserId) {

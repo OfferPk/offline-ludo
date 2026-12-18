@@ -16,7 +16,7 @@ assert.match(online, /var requestedSequence = \+\+accountRefreshSequence;\s+refr
   'each refresh claims the newest sequence before reading profile and wallet');
 const guards = online.match(/if \(requestedSequence !== accountRefreshSequence \|\| !currentUser \|\| currentUser\.id !== requestedUserId\) return;/g) || [];
 assert.equal(guards.length, 2, 'both the success and error paths ignore stale refreshes');
-assert.ok(online.indexOf('requestedSequence !== accountRefreshSequence') < online.indexOf("$('online-profile-name').value = profile.display_name"),
+assert.ok(online.indexOf('requestedSequence !== accountRefreshSequence') < online.indexOf('profileNameField.value = savedDisplayName'),
   'the stale guard runs before any profile or wallet UI write');
 assert.match(pkg, /"test:online-account-refresh": "node test\/online-account-refresh\.browser\.test\.js"/,
   'the mocked browser regression stays runnable by name');
